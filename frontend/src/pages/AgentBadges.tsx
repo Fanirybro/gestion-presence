@@ -4,7 +4,7 @@ import {
   type BadgePrintFormat,
 } from "../components/BadgePrintFormat";
 import { badgesApi, type BadgeData } from "../services/badges";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Printer } from "lucide-react";
 import { useApp } from "../app/context";
@@ -16,7 +16,7 @@ export default function AgentBadges() {
   const { db, notify } = useApp();
   const [printFormat, setPrintFormat] = useState<BadgePrintFormat>("cr80");
   const [badges, setBadges] = useState<BadgeData[] | null>(null);
-  const [preparing, setPreparing] = useState(false);
+  const [preparing, setPreparing] = useState(true);
   const [prepareError, setPrepareError] = useState("");
   const prepare = async () => {
     if (preparing) return;
@@ -30,6 +30,7 @@ export default function AgentBadges() {
       setPreparing(false);
     }
   };
+  useEffect(() => { void prepare(); }, []);
   const [printing, setPrinting] = useState(false);
   const sheet = useRef<HTMLDivElement>(null);
   const agents = db.agents
