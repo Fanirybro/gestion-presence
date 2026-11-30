@@ -12,8 +12,6 @@ export const badgesApi = {
     apiClient.post<{ badge: BadgeData }>(`/badges/personnel/${id}`, {
       regenerate,
     }),
-  revoke: (id: string) =>
-    apiClient.post<{ badge: null }>(`/badges/personnel/${id}/revoke`, {}),
   prepare: () => apiClient.post<{ badges: BadgeData[] }>("/badges/prepare", {}),
   scan: (token: string, key: string) =>
     apiClient.post<{ type: "ARRIVAL" | "DEPARTURE"; message: string }>(
