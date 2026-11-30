@@ -154,34 +154,56 @@ export default function AgentBadges() {
           aria-label="Planche de badges"
         >
           {agents.map((agent, index) => (
-            <section className="qr-badge" key={agent.id}>
-              <div className="qr-badge-header">
-                presence+<small>{db.settings.organization}</small>
-              </div>
-              <div className="badge-content">
-                <div className="badge-qr-wrapper">
-                  <img
-                    src={images![index]}
-                    width={240}
-                    height={240}
-                    alt={`QR de pointage de ${fullName(agent)}`}
-                  />
+            printFormat === "a6" ? (
+              <section className="qr-badge-a6" key={agent.id}>
+                <header className="qr-badge-header-a6">
+                  <strong className="brand-title">presence+</strong>
+                  <small>{db.settings.organization}</small>
+                </header>
+                <div className="badge-content-a6">
+                  <div className="badge-qr-wrapper-a6">
+                    <img
+                      src={images![index]}
+                      width={240}
+                      height={240}
+                      alt={`QR de pointage de ${fullName(agent)}`}
+                    />
+                  </div>
+                  <div className="badge-info-a6">
+                    <h2>{fullName(agent)}</h2>
+                    <p>{agent.position}</p>
+                    <span className="dept-tag-a6">
+                      {db.departments.find((d) => d.id === agent.departmentId)?.name}
+                    </span>
+                    {!agent.isActive && (
+                      <strong className="badge-inactive-a6">Agent inactif · Pointage désactivé</strong>
+                    )}
+                  </div>
                 </div>
-                <h2>{fullName(agent)}</h2>
-                <p>{agent.position}</p>
-                <span>
-                  {
-                    db.departments.find((d) => d.id === agent.departmentId)
-                      ?.name
-                  }
-                </span>
-                {!agent.isActive && (
-                  <strong className="badge-inactive">
-                    Agent inactif · Pointage désactivé
-                  </strong>
-                )}
-              </div>
-            </section>
+              </section>
+            ) : (
+              <section className="qr-badge" key={agent.id}>
+                <div className="qr-badge-header">
+                  presence+<small>{db.settings.organization}</small>
+                </div>
+                <div className="badge-content">
+                  <div className="badge-qr-wrapper">
+                    <img
+                      src={images![index]}
+                      width={240}
+                      height={240}
+                      alt={`QR de pointage de ${fullName(agent)}`}
+                    />
+                  </div>
+                  <h2>{fullName(agent)}</h2>
+                  <p>{agent.position}</p>
+                  <span>{db.departments.find((d) => d.id === agent.departmentId)?.name}</span>
+                  {!agent.isActive && (
+                    <strong className="badge-inactive">Agent inactif · Pointage désactivé</strong>
+                  )}
+                </div>
+              </section>
+            )
           ))}
         </div>
       )}
