@@ -16,7 +16,7 @@ export default function AgentBadges() {
   const { db, notify } = useApp();
   const [printFormat, setPrintFormat] = useState<BadgePrintFormat>("cr80");
   const [badges, setBadges] = useState<BadgeData[] | null>(null);
-  const [preparing, setPreparing] = useState(true);
+  const [preparing, setPreparing] = useState(false);
   const [prepareError, setPrepareError] = useState("");
   const prepare = async () => {
     if (preparing) return;
