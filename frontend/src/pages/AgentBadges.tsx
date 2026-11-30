@@ -111,7 +111,7 @@ export default function AgentBadges() {
         />
       </Heading>
       <p className="badge-download-note">Les badges existants sont conservés. Les badges manquants des personnels actifs sont créés automatiquement.</p>
-      {preparing && <p className="badge-preparation-label" role="status">Préparation des badges…</p>}
+      {loadingBadges && <p className="badge-preparation-label" role="status">{preparing ? "Préparation des badges…" : "Génération des QR codes…"}</p>}
       {prepareError && (
         <p className="form-error" role="alert">
           {prepareError}
@@ -119,7 +119,7 @@ export default function AgentBadges() {
       )}
       {!agents.length ? (
         <Empty text="Aucun badge à imprimer" />
-      ) : preparing ? (
+      ) : loadingBadges ? (
         <div className="badge-print-grid badge-skeleton-grid" aria-label="Préparation des badges">
           {agents.map((agent) => (
             <section className="badge-skeleton" key={agent.id} aria-hidden="true">
