@@ -41,24 +41,19 @@ export default function AgentQr() {
   });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [confirm, setConfirm] = useState<"regenerate" | "revoke" | null>(null);
-  async function change(action: "create" | "regenerate" | "revoke") {
+  const [confirm, setConfirm] = useState<"regenerate" | null>(null);
+  async function change(action: "create" | "regenerate") {
     if (pending) return;
     setPending(true);
     setError("");
     try {
       await client.cancelQueries({ queryKey: key });
-      const result =
-        action === "revoke"
-          ? await badgesApi.revoke(id)
-          : await badgesApi.create(id, action === "regenerate");
+      const result = await badgesApi.create(id, action === "regenerate");
       client.setQueryData(key, result);
       notify(
-        action === "revoke"
-          ? "Badge révoqué."
-          : action === "regenerate"
-            ? "Nouveau badge créé. L’ancien code est invalidé."
-            : "Badge enregistré.",
+        action === "regenerate"
+          ? "Nouveau badge créé. L’ancien code est invalidé."
+          : "Badge enregistré.",
       );
     } catch (err) {
       setError((err as Error).message);
@@ -215,13 +210,6 @@ export default function AgentQr() {
                 <RefreshCw size={17} />
                 Régénérer le QR
               </button>
-              <button
-                className="button"
-                disabled={pending}
-                onClick={() => setConfirm("revoke")}
-              >
-                Révoquer le badge
-              </button>
             </>
           )}
         </div>
@@ -230,9 +218,7 @@ export default function AgentQr() {
         {confirm && (
           <Confirm
             title={
-              confirm === "regenerate"
-                ? "Régénérer le QR ?"
-                : "Révoquer le badge ?"
+              "Régénérer le QR ?"
             }
             text="L’ancien badge ne pourra plus être utilisé pour pointer."
             close={() => setConfirm(null)}
