@@ -138,23 +138,6 @@
 @page badge-a6 { size: 105mm 148mm; margin: 0; }
 @media print {
   .badge-format-control { display: none !important; }
-  html:has([data-badge-format="a6"]),
-  body:has([data-badge-format="a6"]),
-  body:has([data-badge-format="a6"]) :is(.main-shell, main, .route-focus, .route-content, .qr-layout, .badge-print-grid) {
-    width: 105mm;
-  }
-  [data-badge-format="a6"] .qr-badge {
-    page: badge-a6;
-    margin: 0;
-    /* Padding creates a full A6 sheet around the unchanged 86 × 54 mm badge. */
-    box-sizing: content-box;
-    width: 86mm;
-    min-width: 86mm;
-    max-width: 86mm;
-    height: 54mm;
-    padding: 47mm 9.5mm;
-    background-clip: content-box;
-  }
 }
 
 /* Personnel card: a quiet identity panel beside the machine-readable area. */
@@ -381,5 +364,67 @@
     break-after: page;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
+  }
+}
+
+/* A6 is a dedicated portrait card layout, not a CR80 card centered on paper. */
+@media print {
+  html:has(.qr-badge-a6),
+  body:has(.qr-badge-a6) {
+    width: 105mm !important;
+    height: 148mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+  body:has(.qr-badge-a6) :is(.main-shell, main, .route-focus, .route-content, .qr-layout, .badge-print-grid) {
+    display: block !important;
+    width: 105mm !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    gap: 0 !important;
+    transform: none !important;
+    overflow: visible !important;
+  }
+  body:has(.qr-badge-a6) main > :not(:has(.qr-badge-a6)),
+  body:has(.qr-badge-a6) .route-content > :not(:has(.qr-badge-a6)) {
+    display: none !important;
+  }
+  .qr-badge-a6 {
+    page: badge-a6;
+    box-sizing: border-box !important;
+    width: 105mm !important;
+    min-width: 105mm !important;
+    max-width: 105mm !important;
+    height: 148mm !important;
+    min-height: 148mm !important;
+    max-height: 148mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: hidden !important;
+    break-inside: avoid !important;
+    break-after: page !important;
+    page-break-after: always !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .qr-badge-a6:last-child {
+    break-after: auto !important;
+    page-break-after: auto !important;
+  }
+  .qr-badge-a6 .qr-badge-header-a6 {
+    height: 26mm !important;
+    flex: 0 0 26mm !important;
+  }
+  .qr-badge-a6 .badge-content-a6 {
+    height: 122mm !important;
+    flex: 0 0 122mm !important;
   }
 }
