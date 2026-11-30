@@ -44,7 +44,7 @@ export function ModalDetailAgent({
   const [formatImpression, setFormatImpression] = useState<BadgePrintFormat>("cr80");
   const [badgeEnAttente, setBadgeEnAttente] = useState(false);
   const [erreurBadge, setErreurBadge] = useState("");
-  const [actionConfirmationBadge, setActionConfirmationBadge] = useState<"regenerate" | "revoke" | null>(null);
+  const [actionConfirmationBadge, setActionConfirmationBadge] = useState<"regenerate" | null>(null);
 
   const nomDepartement =
     db.departments.find((d) => d.id === agent.departmentId)?.name ?? "Non assigné";
@@ -68,24 +68,15 @@ export function ModalDetailAgent({
       }),
   });
 
-  async function gererActionBadge(action: "create" | "regenerate" | "revoke") {
+  async function gererActionBadge(action: "create" | "regenerate") {
     if (badgeEnAttente) return;
     setBadgeEnAttente(true);
     setErreurBadge("");
     try {
       await client.cancelQueries({ queryKey: cleBadge });
-      const result =
-        action === "revoke"
-          ? await badgesApi.revoke(agent.id)
-          : await badgesApi.create(agent.id, action === "regenerate");
+      const result = await badgesApi.create(agent.id, action === "regenerate");
       client.setQueryData(cleBadge, result);
-      notify(
-        action === "revoke"
-          ? "Badge révoqué."
-          : action === "regenerate"
-            ? "Nouveau badge créé. L’ancien code est invalidé."
-            : "Badge généré et enregistré.",
-      );
+      notify(action === "regenerate" ? "Nouveau badge créé. L’ancien code est invalidé." : "Badge généré et enregistré.");
     } catch (err) {
       setErreurBadge((err as Error).message);
       notify((err as Error).message, true);
@@ -495,18 +486,7 @@ export function ModalDetailAgent({
                           <RefreshCw size={14} />
                           <span>Régénérer le QR</span>
                         </button>
-                        <button
-                          type="button"
-                          className="danger"
-                          disabled={badgeEnAttente}
-                          onClick={(e) => {
-                            e.currentTarget.closest("details")?.removeAttribute("open");
-                            setActionConfirmationBadge("revoke");
-                          }}
-                        >
-                          <X size={14} />
-                          <span>Révoquer le badge</span>
-                        </button>
+                
                       </div>
                     </div>
                   </details>
@@ -615,11 +595,7 @@ export function ModalDetailAgent({
         <AnimatePresence>
           {actionConfirmationBadge && (
             <Confirm
-              title={
-                actionConfirmationBadge === "regenerate"
-                  ? "Régénérer le code QR ?"
-                  : "Révoquer le badge ?"
-              }
+              title="Régénérer le code QR ?"
               text="L'ancien badge QR sera immédiatement invalidé pour les prochains pointages."
               close={() => setActionConfirmationBadge(null)}
               confirm={() => void gererActionBadge(actionConfirmationBadge)}
