@@ -8,7 +8,6 @@ import {
   Layers,
   Pencil,
   Plus,
-  QrCode,
   RotateCcw,
   Search,
   Trash2,
@@ -415,11 +414,6 @@ export function Agents() {
                       icon: <Camera size={14} />,
                       onClick: () => setEnrollAgent(a),
                     },
-                    {
-                      label: "Badge & QR Code",
-                      icon: <QrCode size={14} />,
-                      onClick: () => navigate(`/agents/${a.id}/qr`),
-                    },
                     canManage && {
                       label: "Supprimer l'agent",
                       icon: <Trash2 size={14} />,
@@ -491,95 +485,3 @@ export function AgentForm() {
     );
   return <FormulairePersonnel key={id ?? "new"} agent={agent} />;
 }
-
-export function AgentDetails() {
-  const { id } = useParams();
-  const { db, notify, refreshPersonnel } = useApp();
-  const [enrollAgent, setEnrollAgent] = useState<Agent | null>(null);
-  const a = db.agents.find((a) => a.id === id);
-  if (!a) return <Empty text="Agent introuvable" />;
-
-  return (
-    <>
-      <Back to="/agents" label="Personnel" />
-      <Heading title={fullName(a)} subtitle={a.position || undefined}>
-        <button
-          type="button"
-          className={`button ${a.isEnrolled ? "" : "primary"}`}
-          onClick={() => setEnrollAgent(a)}
-        >
-          <Camera size={16} />
-          {a.isEnrolled ? "Ré-enrôler" : "Enrôler"}
-        </button>
-        <Link className="button" to={`/agents/${id}/edit`}>
-          <Pencil size={16} />
-          Modifier
-        </Link>
-        <Link className="button small" to={`/agents/${a.id}/qr`}>
-          Badge QR
-        </Link>
-      </Heading>
-      <div className="detail-strip">
-        {[
-          ["IM (MATRICULE)", a.metadata?.im || a.metadata?.matricule || "—"],
-          ["CIN", a.metadata?.cin || "—"],
-          [
-            "DIVISION",
-            db.departments.find((d) => d.id === a.departmentId)?.name ?? a.metadata?.structure ?? "—",
-          ],
-          ["POSTE", a.position || "—"],
-          ["STATUT", a.metadata?.statut_administratif || "—"],
-          ["CATÉGORIE", a.metadata?.categorie ? `Cat. ${a.metadata.categorie}` : "—"],
-          [
-            "SEXE",
-            a.metadata?.sexe === "H"
-              ? "Homme (Masculin)"
-              : a.metadata?.sexe === "F"
-                ? "Femme (Féminin)"
-                : a.metadata?.sexe || "—",
-          ],
-          ["TÉLÉPHONE (TEL)", a.metadata?.telephone || "—"],
-          ["E-MAIL", a.metadata?.email || "—"],
-          ["LOCALITÉ", a.metadata?.localite || "—"],
-          ["DATE DE NAISSANCE", a.birthDate ? dateLabel(a.birthDate) : "—"],
-          [
-            "ENTRÉE ADMINISTRATION",
-            a.metadata?.date_entree_administration
-              ? dateLabel(a.metadata.date_entree_administration)
-              : "—",
-          ],
-          [
-            "PRISE DE SERVICE",
-            a.metadata?.date_prise_service
-              ? dateLabel(a.metadata.date_prise_service)
-              : a.hireDate
-                ? dateLabel(a.hireDate)
-                : "—",
-          ],
-          ["ENRÔLEMENT", a.isEnrolled ? "Enrôlé" : "Non enrôlé"],
-          ["CRÉATION", dateLabel(a.createdAt)],
-        ].map(([label, value]) => (
-          <div key={label}>
-            <small>{label}</small>
-            <strong>{value}</strong>
-          </div>
-        ))}
-      </div>
-      <AnimatePresence>
-        {enrollAgent && (
-          <ModalEnrollAgent
-            agent={enrollAgent}
-            onClose={() => setEnrollAgent(null)}
-            onSuccess={async () => {
-              notify(`Enrôlement facial réussi pour ${fullName(enrollAgent)} !`);
-              setEnrollAgent(null);
-              await refreshPersonnel();
-            }}
-          />
-        )}
-      </AnimatePresence>
-    </>
-  );
-}
-
-export { default as AgentQr } from "./AgentQr";
