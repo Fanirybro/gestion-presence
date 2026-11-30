@@ -15,9 +15,9 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "../app/context";
-import { Back, Confirm, Empty, Heading, Person, Table } from "../components/ui";
+import { Confirm, Empty, Heading, Person, Table } from "../components/ui";
 import { RowActionsMenu } from "../components/RowActionsMenu";
-import { dateLabel, fullName } from "../utils";
+import { fullName } from "../utils";
 import { ModalDetailAgent } from "./agents/ModalDetailAgent";
 import { FormulairePersonnel } from "./agents/FormulairePersonnel";
 import { ModalEnrollAgent } from "../modules/face-recognition/ModalEnrollAgent";
