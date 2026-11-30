@@ -67,6 +67,7 @@ export default function AgentBadges() {
       );
     },
   });
+  const loadingBadges = preparing || (Boolean(badges) && isPending);
   const ready =
     Boolean(badges) &&
     agents.length > 0 &&
