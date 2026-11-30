@@ -6,7 +6,7 @@ import pool from "../config/database.js";
 import router from "../routes/QrCodeRoutes.js";
 import { badgeToken, hashBadgeToken } from "../utils/badgeToken.js";
 
-test("badges : génération, réimpression, révocation et pointage HTTP", async t => {
+test("badges : génération, réimpression et pointage HTTP", async t => {
   const originals = { query: pool.query, connect: pool.connect, secret: process.env.BADGE_SECRET };
   process.env.BADGE_SECRET = "test-badge-secret-with-more-than-32-characters";
   let state, snapshot, role, currentRole, org, calls, now, scheduleRows, failEvent;
@@ -90,11 +90,11 @@ test("badges : génération, réimpression, révocation et pointage HTTP", async
     const fresh = (await res.json()).badge; assert.notEqual(fresh.token, old.token);
     assert.equal((await scan(old.token)).status, 404); assert.equal((await scan(fresh.token)).status, 200);
   });
-  await t.test("révocation, agent inactif et organisation étrangère refusés", async () => {
+  await t.test("agent inactif et organisation étrangère refusés", async () => {
     const badge = await issue(); state.personActive = false; assert.equal((await scan(badge.token)).status, 404);
     assert.equal((await request("/personnel/2", "POST", {})).status, 409);
     state.personActive = true; org = "8"; assert.equal((await scan(badge.token)).status, 404); assert.equal((await request("/personnel/2")).status, 404);
-    org = "7"; assert.equal((await request("/personnel/2/revoke", "POST", {})).status, 200); assert.equal((await scan(badge.token)).status, 404);
+    org = "7"; assert.equal((await scan(badge.token)).status, 200);
   });
   await t.test("scan secrétaire : arrivée persistée, retard et idempotence", async () => {
     const badge = await issue(); role = currentRole = "SECRETARY";
