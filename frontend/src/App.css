@@ -4355,3 +4355,22 @@ a.profile-tab-item {
   color: #1e40af;
   border: 1px solid #bfdbfe;
 }
+
+
+/* Automatic badge preparation skeletons */
+.badge-preparation-label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+.badge-preparation-label::before { content: ""; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: badge-loading-spin .8s linear infinite; }
+.badge-skeleton-grid { opacity: .9; }
+.badge-skeleton { width: 100%; max-width: 360px; aspect-ratio: 86 / 54; border-radius: 10px; overflow: hidden; background: var(--surface, #fff); border: 1px solid var(--border, #dce5df); box-shadow: 0 8px 22px #163d3210; }
+.badge-skeleton-header { height: 20%; background: #e1e9e4; }
+.badge-skeleton-content { height: 80%; padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: center; }
+.badge-skeleton-qr { aspect-ratio: 1; width: 100%; border-radius: 6px; background: #e8eeea; }
+.badge-skeleton-lines { display: flex; flex-direction: column; gap: 9px; }
+.badge-skeleton-lines span { height: 9px; border-radius: 5px; background: #e8eeea; }
+.badge-skeleton-lines span:first-child { width: 90%; height: 13px; }
+.badge-skeleton-lines span:nth-child(2) { width: 70%; }
+.badge-skeleton-lines span:nth-child(3) { width: 55%; }
+.badge-skeleton-header, .badge-skeleton-qr, .badge-skeleton-lines span { background-image: linear-gradient(100deg, #e8eeea 25%, #f4f7f5 45%, #e8eeea 65%); background-size: 200% 100%; animation: badge-skeleton-shimmer 1.4s ease-in-out infinite; }
+@keyframes badge-skeleton-shimmer { to { background-position-x: -200%; } }
+@keyframes badge-loading-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .badge-skeleton-header, .badge-skeleton-qr, .badge-skeleton-lines span, .badge-preparation-label::before { animation: none; } }
