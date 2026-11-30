@@ -68,15 +68,6 @@ export const createBadge = controller(async (req, client) => {
   if (input.regenerate !== undefined && typeof input.regenerate !== "boolean") fail(400, "Option de régénération invalide.");
   return { badge: await issue(client, req, req.params.id, input.regenerate === true) };
 }, { write: true });
-export const revokeBadge = controller(async (req, client) => {
-  body(req, []);
-  await personnel(client, req.user.organisation_id, req.params.id);
-  const existing = await activeBadge(client, req.user.organisation_id, req.params.id);
-  if (existing) {
-    await client.query("UPDATE badges SET revoked_at = now(), revoked_by = $3 WHERE organisation_id = $1 AND id = $2", [req.user.organisation_id, existing.id, req.session.userId]);
-  }
-  return { badge: null };
-}, { write: true });
 export const prepareBadges = controller(async (req, client) => {
   body(req, []);
   const { rows } = await client.query("SELECT id FROM personnel WHERE organisation_id = $1 AND actif = true ORDER BY nom, prenom, id", [req.user.organisation_id]);
