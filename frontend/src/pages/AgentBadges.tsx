@@ -97,13 +97,6 @@ export default function AgentBadges() {
         title="Imprimer les badges"
         subtitle="Planche de badges à imprimer ou enregistrer en PDF"
       >
-        <button
-          className="button"
-          disabled={preparing}
-          onClick={() => void prepare()}
-        >
-          {preparing ? "Préparation…" : "Préparer les badges"}
-        </button>
         <BadgeFormatMenu
           label={
             printing ? "Préparation…" : `Imprimer les ${agents.length} badges`
@@ -117,10 +110,8 @@ export default function AgentBadges() {
           }}
         />
       </Heading>
-      <p>
-        Les badges existants sont conservés. La préparation crée uniquement les
-        badges manquants des agents actifs.
-      </p>
+      <p className="badge-download-note">Les badges existants sont conservés. Les badges manquants des personnels actifs sont créés automatiquement.</p>
+      {preparing && <p className="badge-preparation-label" role="status">Préparation des badges…</p>}
       {prepareError && (
         <p className="form-error" role="alert">
           {prepareError}
@@ -128,8 +119,20 @@ export default function AgentBadges() {
       )}
       {!agents.length ? (
         <Empty text="Aucun badge à imprimer" />
+      ) : preparing ? (
+        <div className="badge-print-grid badge-skeleton-grid" aria-label="Préparation des badges">
+          {agents.map((agent) => (
+            <section className="badge-skeleton" key={agent.id} aria-hidden="true">
+              <div className="badge-skeleton-header" />
+              <div className="badge-skeleton-content">
+                <div className="badge-skeleton-qr" />
+                <div className="badge-skeleton-lines"><span /><span /><span /></div>
+              </div>
+            </section>
+          ))}
+        </div>
       ) : !badges ? (
-        <Empty text="Préparez la planche pour afficher les badges." />
+        <Empty text="Impossible de récupérer les badges." />
       ) : isError ? (
         <div role="alert">
           <p>La génération des badges a échoué.</p>
