@@ -29,14 +29,8 @@ const Agents = lazy(() =>
   pageModules.agents().then((m) => ({ default: m.Agents })),
 );
 const AgentBadges = lazy(() => import("./pages/AgentBadges"));
-const AgentDetails = lazy(() =>
-  pageModules.agents().then((m) => ({ default: m.AgentDetails })),
-);
 const AgentForm = lazy(() =>
   pageModules.agents().then((m) => ({ default: m.AgentForm })),
-);
-const AgentQr = lazy(() =>
-  pageModules.agents().then((m) => ({ default: m.AgentQr })),
 );
 const Presences = lazy(() =>
   pageModules.presences().then((m) => ({ default: m.Presences })),
@@ -209,9 +203,7 @@ export default function App() {
                         path="/agents/new"
                         element={<AgentForm key="new" />}
                       />
-                      <Route path="/agents/:id" element={<AgentDetails />} />
                       <Route path="/agents/:id/edit" element={<AgentForm />} />
-                      <Route path="/agents/:id/qr" element={<AgentQr />} />
                     </Route>
                     <Route element={<PermissionGuard permission="departments" />}>
                       <Route path="/departments" element={<DepartmentsPage />} />
