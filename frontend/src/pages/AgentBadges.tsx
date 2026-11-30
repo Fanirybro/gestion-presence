@@ -16,7 +16,7 @@ export default function AgentBadges() {
   const { db, notify } = useApp();
   const [printFormat, setPrintFormat] = useState<BadgePrintFormat>("cr80");
   const [badges, setBadges] = useState<BadgeData[] | null>(null);
-  const [preparing, setPreparing] = useState(false);
+  const [preparing, setPreparing] = useState(true);\n  const preparationStarted = useRef(false);
   const [prepareError, setPrepareError] = useState("");
   const prepare = async () => {
     if (preparing) return;
@@ -132,7 +132,7 @@ export default function AgentBadges() {
           ))}
         </div>
       ) : !badges ? (
-        <Empty text="Impossible de récupérer les badges." />
+        <div role="alert"><p>Impossible de récupérer les badges.</p><button className="button" onClick={() => void prepare()}>Réessayer</button></div>
       ) : isError ? (
         <div role="alert">
           <p>La génération des badges a échoué.</p>
