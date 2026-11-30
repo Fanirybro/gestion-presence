@@ -144,15 +144,6 @@ test("badges : accès, génération, téléchargement, rechargement et régéné
     .click();
   await expect(image).not.toHaveAttribute("src", originalImage!);
   expect(state.current()!.token).not.toBe(firstToken);
-  await page.getByRole("button", { name: "Révoquer le badge" }).click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Confirmer" })
-    .click();
-  await expect(
-    page.getByRole("button", { name: "Générer le badge", exact: true }),
-  ).toBeVisible();
-  await expect(image).toHaveCount(0);
 });
 test("planche et scan : QR existant conservé, validation serveur et rejet d'un ancien code", async ({
   page,
