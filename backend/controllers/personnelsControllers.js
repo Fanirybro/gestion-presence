@@ -90,17 +90,30 @@ async function validatePersonnel(client, req, input, previous = {}) {
   if (data.actif === undefined) data.actif = true;
   if (typeof data.actif !== "boolean") fail(400, "Statut invalide.");
 
-  const divisionId = data.division_id || data.departement_id;
-  if (!id(divisionId)) fail(400, "Division requise.");
-  data.division_id = divisionId;
+  const divisionId = data.division_id ?? data.departement_id ?? null;
   delete data.departement_id;
 
-  if (req.accessibleDivisions !== null && !req.accessibleDivisions.includes(String(data.division_id))) {
-    fail(403, "Accès refusé : vous n'êtes pas responsable de cette division.");
-  }
+  if (divisionId === null || divisionId === "") {
+    if (!previous.id) fail(400, "Division requise.");
+    if (req.accessibleDivisions !== null) {
+      fail(403, "Seul un superadministrateur peut modifier un agent non affecté.");
+    }
+    data.division_id = null;
+  } else {
+    if (!id(String(divisionId))) fail(400, "Division invalide.");
+    data.division_id = String(divisionId);
+    if (req.accessibleDivisions !== null && !req.accessibleDivisions.includes(String(data.division_id))) {
+      fail(403, "Accès refusé : vous n'êtes pas responsable de cette division.");
+    }
 
-  const { rows: divisions } = await client.query("SELECT id, actif FROM divisions WHERE organisation_id = $1 AND id = $2", [req.user.organisation_id, data.division_id]);
-  if (!divisions[0] || (!divisions[0].actif && (String(previous.division_id) !== data.division_id || data.actif))) fail(400, "Choisissez une division active de cette organisation.");
+    const { rows: divisions } = await client.query(
+      "SELECT id, actif FROM divisions WHERE organisation_id = $1 AND id = $2",
+      [req.user.organisation_id, data.division_id]
+    );
+    if (!divisions[0] || (!divisions[0].actif && (String(previous.division_id) !== String(data.division_id) || data.actif))) {
+      fail(400, "Choisissez une division active de cette organisation.");
+    }
+  }
 
   if (data.utilisateur_id === undefined || data.utilisateur_id === "") data.utilisateur_id = null;
   if (data.utilisateur_id !== null) {
@@ -259,6 +272,87 @@ export const updateDivision = controller(async (req, client) => {
     }
   }
   return { body: { division: data, departement: data } };
+}, { write: true, byId: true });
+
+export const deleteDivision = controller(async (req, client) => {
+  const divisionId = req.params.id;
+  const input = req.body && typeof req.body === "object" ? req.body : {};
+  if (Object.keys(input).some((key) => key !== "deleteAgents") ||
+      (input.deleteAgents !== undefined && typeof input.deleteAgents !== "boolean")) {
+    fail(400, "Options de suppression invalides.");
+  }
+  const deleteAgents = input.deleteAgents === true;
+
+  if (req.accessibleDivisions !== null && !req.accessibleDivisions.includes(String(divisionId))) {
+    fail(403, "Accès refusé : vous ne pouvez supprimer que vos propres divisions.");
+  }
+
+  const { rows: divisions } = await client.query(
+    "SELECT id, nom FROM divisions WHERE organisation_id = $1 AND id = $2 FOR UPDATE",
+    [req.user.organisation_id, divisionId]
+  );
+  if (!divisions[0]) fail(404, "Division introuvable.");
+
+  const { rows: assigned } = await client.query(
+    "SELECT id FROM personnel WHERE organisation_id = $1 AND division_id = $2 ORDER BY id",
+    [req.user.organisation_id, divisionId]
+  );
+  const personnelIds = assigned.map((personnel) => String(personnel.id));
+
+  if (deleteAgents && personnelIds.length > 0) {
+    // Même nettoyage que la suppression individuelle d'un agent.
+    await client.query(
+      "DELETE FROM pointages WHERE organisation_id = $1 AND personnel_id = ANY($2::bigint[])",
+      [req.user.organisation_id, personnelIds]
+    );
+    await client.query(
+      "DELETE FROM badges WHERE organisation_id = $1 AND personnel_id = ANY($2::bigint[])",
+      [req.user.organisation_id, personnelIds]
+    );
+    await client.query(
+      "DELETE FROM absences_autorisees WHERE organisation_id = $1 AND personnel_id = ANY($2::bigint[])",
+      [req.user.organisation_id, personnelIds]
+    );
+    await client.query(
+      "DELETE FROM presences_journalieres WHERE organisation_id = $1 AND personnel_id = ANY($2::bigint[])",
+      [req.user.organisation_id, personnelIds]
+    );
+    await client.query(
+      "DELETE FROM face_profiles WHERE personnel_id = ANY($1::bigint[])",
+      [personnelIds]
+    );
+    await client.query(
+      "DELETE FROM personnel WHERE organisation_id = $1 AND id = ANY($2::bigint[])",
+      [req.user.organisation_id, personnelIds]
+    );
+  } else if (personnelIds.length > 0) {
+    // Les agents sont conservés, mais deviennent non affectés.
+    await client.query(
+      "UPDATE personnel SET division_id = NULL, updated_at = now() WHERE organisation_id = $1 AND division_id = $2",
+      [req.user.organisation_id, divisionId]
+    );
+  }
+
+  await client.query(
+    "DELETE FROM divisions WHERE organisation_id = $1 AND id = $2",
+    [req.user.organisation_id, divisionId]
+  );
+
+  const { rows: unassigned } = deleteAgents
+    ? { rows: [] }
+    : await client.query(
+        "SELECT id, nom, prenom, actif FROM personnel WHERE organisation_id = $1 AND division_id IS NULL ORDER BY lower(nom), lower(prenom), id",
+        [req.user.organisation_id]
+      );
+
+  return {
+    body: {
+      success: true,
+      deletedDivision: divisions[0],
+      deletedAgentsCount: deleteAgents ? personnelIds.length : 0,
+      unassignedPersonnel: unassigned,
+    },
+  };
 }, { write: true, byId: true });
 
 export const assignPersonnelsToDivision = controller(async (req, client) => {
