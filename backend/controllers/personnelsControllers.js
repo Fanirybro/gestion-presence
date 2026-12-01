@@ -338,11 +338,11 @@ export const deleteDivision = controller(async (req, client) => {
     [req.user.organisation_id, divisionId]
   );
 
-  const { rows: unassigned } = deleteAgents
+  const { rows: unassigned } = deleteAgents || personnelIds.length === 0
     ? { rows: [] }
     : await client.query(
-        "SELECT id, nom, prenom, actif FROM personnel WHERE organisation_id = $1 AND division_id IS NULL ORDER BY lower(nom), lower(prenom), id",
-        [req.user.organisation_id]
+        "SELECT id, nom, prenom, actif FROM personnel WHERE organisation_id = $1 AND id = ANY($2::bigint[]) AND division_id IS NULL ORDER BY lower(nom), lower(prenom), id",
+        [req.user.organisation_id, personnelIds]
       );
 
   return {
