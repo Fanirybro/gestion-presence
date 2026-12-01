@@ -306,7 +306,7 @@ export function Agents() {
           rowKeys={agents.map((a) => a.id)}
           rows={agents.map((a) => {
             const deptName =
-              db.departments.find((d) => d.id === a.departmentId)?.name ?? "—";
+              db.departments.find((d) => d.id === a.departmentId)?.name ?? "Non affecté";
             const im = a.metadata?.im || a.metadata?.matricule;
             const ageStr = age(a.birthDate) !== null ? `${age(a.birthDate)} ans` : null;
             const sexeStr = a.metadata?.sexe ? (a.metadata.sexe === "H" ? "H" : "F") : null;
