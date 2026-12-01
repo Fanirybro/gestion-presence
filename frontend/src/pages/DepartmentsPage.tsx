@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AnimatePresence } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
@@ -15,6 +15,8 @@ import {
   Power,
   X,
   UserCheck,
+  Trash2,
+  AlertTriangle,
 } from "lucide-react";
 import { useApp } from "../app/context";
 import { Heading, Empty, Modal, Confirm } from "../components/ui";
@@ -50,6 +52,26 @@ export default function DepartmentsPage() {
   const [error, setError] = useState("");
   const [confirmToggle, setConfirmToggle] = useState<DepartmentItem | null>(null);
   const [addingPersonnelToDept, setAddingPersonnelToDept] = useState<DepartmentItem | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<DepartmentItem | null>(null);
+  const [deleteAgents, setDeleteAgents] = useState(false);
+  const [deleteCountdown, setDeleteCountdown] = useState(5);
+  const [unassignedPersonnel, setUnassignedPersonnel] = useState<Array<{ id: string; nom: string; prenom: string; actif: boolean }> | null>(null);
+  const [assignmentDivisionId, setAssignmentDivisionId] = useState("");
+
+  useEffect(() => {
+    if (!confirmDelete) return;
+    setDeleteCountdown(5);
+    const timer = window.setInterval(() => {
+      setDeleteCountdown((current) => {
+        if (current <= 1) {
+          window.clearInterval(timer);
+          return 0;
+        }
+        return current - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [confirmDelete]);
 
   const { data: membersData } = useQuery({
     queryKey: ["personnel-members", user?.organisationId, user?.id],
@@ -69,8 +91,8 @@ export default function DepartmentsPage() {
   const activeCount = allDepartments.filter((d) => d.isActive !== false).length;
   const inactiveCount = totalCount - activeCount;
   const totalAgentsCount = (isCoordinator || managedDivisions.length === 0)
-    ? db.agents.length
-    : db.agents.filter((a) => managedDivisions.includes(String(a.departmentId))).length;
+    ? db.agents.filter((a) => Boolean(a.departmentId)).length
+    : db.agents.filter((a) => Boolean(a.departmentId) && managedDivisions.includes(String(a.departmentId))).length;
 
   // Filtered departments list
   const filteredDepartments = allDepartments
@@ -157,6 +179,50 @@ export default function DepartmentsPage() {
       setTargetDept(null);
     } catch (err) {
       setError((err as Error).message);
+      notify((err as Error).message, true);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const handleDeleteDivision = async () => {
+    if (!confirmDelete || deleteCountdown > 0 || pending) return;
+    setPending(true);
+    try {
+      const result = await personnelApi.deleteDivision(confirmDelete.id, deleteAgents);
+      setConfirmDelete(null);
+      setDeleteAgents(false);
+      await refreshPersonnel();
+      if (!deleteAgents && result.unassignedPersonnel.length > 0) {
+        setUnassignedPersonnel(result.unassignedPersonnel);
+        setAssignmentDivisionId("");
+      } else {
+        notify(
+          deleteAgents
+            ? `Division supprimée et ${result.deletedAgentsCount} agent(s) supprimé(s).`
+            : "Division supprimée avec succès.",
+        );
+      }
+    } catch (err) {
+      notify((err as Error).message, true);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const handleAssignUnassigned = async () => {
+    if (!assignmentDivisionId || !unassignedPersonnel?.length || pending) return;
+    setPending(true);
+    try {
+      const result = await personnelApi.assignPersonnelToDivision(
+        assignmentDivisionId,
+        unassignedPersonnel.map((personnel) => personnel.id),
+      );
+      await refreshPersonnel();
+      setUnassignedPersonnel(null);
+      setAssignmentDivisionId("");
+      notify(`${result.count} agent(s) affecté(s) à la division.`);
+    } catch (err) {
       notify((err as Error).message, true);
     } finally {
       setPending(false);
@@ -481,6 +547,17 @@ export default function DepartmentsPage() {
                                         : undefined,
                                     onClick: () => setConfirmToggle(dept),
                                   },
+                                  {
+                                    label: "Supprimer la division",
+                                    icon: <Trash2 size={14} />,
+                                    variant: "danger" as const,
+                                    disabled: pending,
+                                    onClick: () => {
+                                      setDeleteAgents(false);
+                                      setDeleteCountdown(5);
+                                      setConfirmDelete(dept);
+                                    },
+                                  },
                                 ]
                               : []),
                           ]}
@@ -625,6 +702,143 @@ export default function DepartmentsPage() {
             onClose={() => setAddingPersonnelToDept(null)}
             onSuccess={() => setAddingPersonnelToDept(null)}
           />
+        )}
+      </AnimatePresence>
+
+      {/* Confirmation de suppression d'une division */}
+      <AnimatePresence>
+        {confirmDelete && (
+          <Modal
+            key="confirm-delete-division"
+            title={`Supprimer la division « ${confirmDelete.name} » ?`}
+            close={() => {
+              if (!pending) {
+                setConfirmDelete(null);
+                setDeleteAgents(false);
+              }
+            }}
+          >
+            <div style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 16 }}>
+              <AlertTriangle size={20} color="#b45309" style={{ flexShrink: 0, marginTop: 2 }} />
+              <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
+                Cette action est irréversible. Les agents peuvent être conservés sans division
+                ou supprimés définitivement avec leurs données de présence.
+              </p>
+            </div>
+
+            <label style={{ display: "flex", alignItems: "flex-start", gap: 9, padding: 12, border: "1px solid #d9e2dc", borderRadius: 9, marginBottom: 18, cursor: pending ? "not-allowed" : "pointer" }}>
+              <input
+                type="checkbox"
+                checked={deleteAgents}
+                disabled={pending}
+                onChange={(event) => setDeleteAgents(event.target.checked)}
+                style={{ marginTop: 3 }}
+              />
+              <span>
+                <strong style={{ display: "block", fontSize: 13 }}>Supprimer également les agents rattachés</strong>
+                <small style={{ display: "block", color: "#75827a", lineHeight: 1.45, marginTop: 3 }}>
+                  Les agents et leurs pointages, badges, absences autorisées et profils faciaux seront supprimés.
+                </small>
+              </span>
+            </label>
+
+            {deleteAgents && (
+              <p role="alert" style={{ color: "#a4384c", fontSize: 12, margin: "-6px 0 14px" }}>
+                Attention : les données associées à ces agents seront également supprimées.
+              </p>
+            )}
+
+            <footer>
+              <button
+                type="button"
+                className="button"
+                disabled={pending}
+                onClick={() => {
+                  setConfirmDelete(null);
+                  setDeleteAgents(false);
+                }}
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                className="button danger"
+                disabled={pending || deleteCountdown > 0}
+                onClick={() => void handleDeleteDivision()}
+              >
+                <Trash2 size={15} />
+                {pending ? "Suppression…" : `Confirmer la suppression${deleteCountdown > 0 ? ` (${deleteCountdown}s)` : ""}`}
+              </button>
+            </footer>
+          </Modal>
+        )}
+      </AnimatePresence>
+
+      {/* Liste des agents devenus non affectés */}
+      <AnimatePresence>
+        {unassignedPersonnel && (
+          <Modal
+            key="unassigned-personnel"
+            title="Agents non affectés"
+            close={() => {
+              if (!pending) setUnassignedPersonnel(null);
+            }}
+          >
+            <p style={{ fontSize: 13, color: "#64736a", marginTop: 0 }}>
+              La division a été supprimée. Les agents suivants ne sont désormais rattachés à aucune division.
+            </p>
+            <div
+              style={{
+                maxHeight: 240,
+                overflowY: "auto",
+                border: "1px solid #d9e2dc",
+                borderRadius: 8,
+                padding: 8,
+                marginBottom: 16,
+              }}
+            >
+              {unassignedPersonnel.map((personnel) => (
+                <div key={personnel.id} style={{ padding: "8px 6px", borderBottom: "1px solid #edf1ee", display: "flex", justifyContent: "space-between", gap: 10 }}>
+                  <span style={{ fontSize: 13 }}>{personnel.nom} {personnel.prenom}</span>
+                  <small style={{ color: personnel.actif ? "#1e6b52" : "#8a968f" }}>
+                    {personnel.actif ? "Actif" : "Inactif"}
+                  </small>
+                </div>
+              ))}
+            </div>
+            <div className="field">
+              <label htmlFor="unassigned-target-division">Division de destination</label>
+              <select
+                id="unassigned-target-division"
+                value={assignmentDivisionId}
+                disabled={pending}
+                onChange={(event) => setAssignmentDivisionId(event.target.value)}
+              >
+                <option value="">Sélectionner une division</option>
+                {allDepartments.filter((division) => division.isActive !== false).map((division) => (
+                  <option key={division.id} value={division.id}>{division.name}</option>
+                ))}
+              </select>
+            </div>
+            <footer>
+              <button
+                type="button"
+                className="button"
+                disabled={pending}
+                onClick={() => setUnassignedPersonnel(null)}
+              >
+                Fermer
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                disabled={pending || !assignmentDivisionId || unassignedPersonnel.length === 0}
+                onClick={() => void handleAssignUnassigned()}
+              >
+                {pending ? "Affectation…" : "Assigner à une division"}
+              </button>
+            </footer>
+          </Modal>
         )}
       </AnimatePresence>
 
