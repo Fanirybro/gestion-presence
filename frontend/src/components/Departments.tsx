@@ -31,8 +31,8 @@ export default function Departments() {
         <h2>Départements</h2>
       </div>
       <p>
-        Les agents doivent appartenir à un département. Un département contenant
-        des agents actifs ne peut pas être désactivé.
+        Les agents peuvent rester temporairement sans division après la suppression
+        de leur division de rattachement.
       </p>
       <div className="department-list">
         {db.departments.map((d) => (
