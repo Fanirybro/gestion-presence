@@ -22,7 +22,7 @@ export function ModalAjouterPersonnelsDivision({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [hideAlreadyInDivision, setHideAlreadyInDivision] = useState(true);
+  const [hideAlreadyAssigned, setHideAlreadyInDivision] = useState(true);
 
   // Map of departments for quick lookup
   const deptMap = useMemo(() => {
@@ -36,8 +36,8 @@ export function ModalAjouterPersonnelsDivision({
     const q = search.trim().toLowerCase();
     return db.agents
       .filter((agent) => {
-        const isCurrent = String(agent.departmentId) === String(division.id);
-        if (hideAlreadyInDivision && isCurrent) return false;
+        const isAssigned = Boolean(agent.departmentId);
+        if (hideAlreadyAssigned && isAssigned) return false;
 
         if (!q) return true;
 
@@ -62,7 +62,7 @@ export function ModalAjouterPersonnelsDivision({
         if (aIsCurrent !== bIsCurrent) return aIsCurrent ? 1 : -1;
         return fullName(a).localeCompare(fullName(b));
       });
-  }, [db.agents, search, division.id, hideAlreadyInDivision, deptMap]);
+  }, [db.agents, search, division.id, hideAlreadyAssigned, deptMap]);
 
   // Eligible agents to add (those not already in this division)
   const eligibleDisplayedAgents = useMemo(() => {
@@ -227,10 +227,10 @@ export function ModalAjouterPersonnelsDivision({
           >
             <input
               type="checkbox"
-              checked={hideAlreadyInDivision}
+              checked={hideAlreadyAssigned}
               onChange={(e) => setHideAlreadyInDivision(e.target.checked)}
             />
-            <span>Masquer les déjà rattachés</span>
+            <span>Masquer les personnels déjà rattachés à une division</span>
           </label>
         </div>
 
