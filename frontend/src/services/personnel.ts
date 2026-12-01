@@ -6,8 +6,8 @@ import { faceApi } from "../modules/face-recognition";
 export interface Personnel {
   id: string;
   organisation_id: string;
-  division_id?: string;
-  departement_id: string;
+  division_id?: string | null;
+  departement_id?: string | null;
   division_nom?: string;
   departement_nom?: string;
   utilisateur_id: string | null;
@@ -80,6 +80,12 @@ export const personnelApi = {
     apiClient.patch(`/divisions/${id}`, body),
   updateDepartment: (id: string, body: { nom?: string; actif?: boolean; responsable_ids?: string[] }) =>
     apiClient.patch(`/divisions/${id}`, body),
+  deleteDivision: (id: string, deleteAgents: boolean) =>
+    apiClient.delete<{
+      success: boolean;
+      deletedAgentsCount: number;
+      unassignedPersonnel: Array<{ id: string; nom: string; prenom: string; actif: boolean }>;
+    }>(`/divisions/${id}`, { deleteAgents }),
   assignPersonnelToDivision: (divisionId: string, personnelIds: string[]) =>
     apiClient.post<{ success: boolean; count: number }>(`/divisions/${divisionId}/assign-personnels`, {
       personnel_ids: personnelIds,
@@ -122,8 +128,8 @@ export async function loadPersonnel() {
         id: String(p.id),
         firstName: p.prenom,
         lastName: p.nom,
-        departmentId: String(p.division_id || p.departement_id),
-        divisionId: String(p.division_id || p.departement_id),
+        departmentId: String(p.division_id ?? p.departement_id ?? ""),
+        divisionId: String(p.division_id ?? p.departement_id ?? ""),
         divisionName: p.division_nom || p.departement_nom || "",
         userId: p.utilisateur_id == null ? null : String(p.utilisateur_id),
         birthDate: p.date_naissance,
