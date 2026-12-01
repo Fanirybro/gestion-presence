@@ -737,7 +737,7 @@ export default function DepartmentsPage() {
               <span>
                 <strong style={{ display: "block", fontSize: 13 }}>Supprimer également les agents rattachés</strong>
                 <small style={{ display: "block", color: "#75827a", lineHeight: 1.45, marginTop: 3 }}>
-                  Les agents et leurs pointages, badges, absences autorisées et profils faciaux seront supprimés.
+                  Les agents et leurs pointages, présences, badges, absences autorisées et profils faciaux seront supprimés.
                 </small>
               </span>
             </label>
@@ -762,7 +762,8 @@ export default function DepartmentsPage() {
               </button>
               <button
                 type="button"
-                className="button danger"
+                className="button primary"
+                style={{ background: "#a4384c", borderColor: "#a4384c" }}
                 disabled={pending || deleteCountdown > 0}
                 onClick={() => void handleDeleteDivision()}
               >
@@ -806,20 +807,26 @@ export default function DepartmentsPage() {
                 </div>
               ))}
             </div>
-            <div className="field">
-              <label htmlFor="unassigned-target-division">Division de destination</label>
-              <select
-                id="unassigned-target-division"
-                value={assignmentDivisionId}
-                disabled={pending}
-                onChange={(event) => setAssignmentDivisionId(event.target.value)}
-              >
-                <option value="">Sélectionner une division</option>
-                {allDepartments.filter((division) => division.isActive !== false).map((division) => (
-                  <option key={division.id} value={division.id}>{division.name}</option>
-                ))}
-              </select>
-            </div>
+            {allDepartments.some((division) => division.isActive !== false) ? (
+              <div className="field">
+                <label htmlFor="unassigned-target-division">Division de destination</label>
+                <select
+                  id="unassigned-target-division"
+                  value={assignmentDivisionId}
+                  disabled={pending}
+                  onChange={(event) => setAssignmentDivisionId(event.target.value)}
+                >
+                  <option value="">Sélectionner une division</option>
+                  {allDepartments.filter((division) => division.isActive !== false).map((division) => (
+                    <option key={division.id} value={division.id}>{division.name}</option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <p style={{ fontSize: 12, color: "#75827a" }}>
+                Aucune autre division active n'est disponible dans votre périmètre. Les agents restent non affectés.
+              </p>
+            )}
             <footer>
               <button
                 type="button"
@@ -832,7 +839,7 @@ export default function DepartmentsPage() {
               <button
                 type="button"
                 className="button primary"
-                disabled={pending || !assignmentDivisionId || unassignedPersonnel.length === 0}
+                disabled={pending || !assignmentDivisionId || unassignedPersonnel.length === 0 || !allDepartments.some((division) => division.isActive !== false)}
                 onClick={() => void handleAssignUnassigned()}
               >
                 {pending ? "Affectation…" : "Assigner à une division"}
