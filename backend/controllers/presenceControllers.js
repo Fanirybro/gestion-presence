@@ -1,50 +1,44 @@
-import { presenceController, inputBody, fail, validDate, validTime, reason, attendanceSelect, attendanceById, reconcileAbsences, lateForArrival } from "../utils/presence.js";
+import { hasEffectivePermission } from "../utils/account.js";
+import { applyDivisionFilter } from "../utils/divisionAccess.js";
+import { assertAgentDivision, presenceController, inputBody, fail, validDate, validTime, reason, attendanceSelect, attendanceById, reconcileAbsences, lateForArrival } from "../utils/presence.js";
 
-const isSuperAdminRole = (role) => role === "SUPERADMIN" || role === "COORDINATOR";
-
-export const listPresences = presenceController(async (req, client) => {
+async function list(req, client) {
   const { start, end } = req.query;
   if (!validDate(start) || !validDate(end) || end < start || Date.parse(end) - Date.parse(start) > 92 * 86400000) fail(400, "Choisissez une période valide de 93 jours maximum.");
   const org = req.user.organisation_id;
-  await reconcileAbsences(client, org, start, end);
-  let query = attendanceSelect + " JOIN personnel pers ON pers.id = p.personnel_id WHERE p.organisation_id = $1 AND p.date_presence BETWEEN $2::date AND $3::date";
+  await reconcileAbsences(client, org, start, end, req.actor);
+  let query = attendanceSelect + " JOIN personnel pers ON pers.id = p.personnel_id AND pers.organisation_id = p.organisation_id WHERE p.organisation_id = $1 AND p.date_presence BETWEEN $2::date AND $3::date";
   const params = [org, start, end];
-  if (!isSuperAdminRole(req.actor?.role)) {
-    const managed = Array.isArray(req.actor?.managed_division_ids) ? req.actor.managed_division_ids.map(String) : [];
-    query += " AND pers.division_id::text = ANY($4)";
-    params.push(managed);
-  }
+  query += applyDivisionFilter(req.actor, params, { column: "pers.division_id" });
   query += " ORDER BY p.date_presence DESC, p.id";
   const { rows } = await client.query(query, params);
   return { attendance: rows };
-});
+}
+
+export const listPresences = presenceController(list, { permission: "presences" });
+export const listReportPresences = presenceController(async (req, client) => {
+  const { attendance } = await list(req, client);
+  const canReadNotes = hasEffectivePermission(req.actor, "presences");
+  return { attendance: attendance.map(({ id, agentId, date, periode, arrivalAt, departureAt, status, lateMinutes, note }) => ({
+    id, agentId, date, periode, arrivalAt, departureAt, status, lateMinutes,
+    source: "",
+    note: canReadNotes ? note : "",
+  })) };
+}, { permission: "reports" });
 
 export const getPresence = presenceController(async (req, client) => {
   const org = req.user.organisation_id;
   const attendance = await attendanceById(client, org, req.params.id);
-  if (!isSuperAdminRole(req.actor?.role)) {
-    const person = (await client.query("SELECT division_id FROM personnel WHERE organisation_id=$1 AND id=$2", [org, attendance.agentId])).rows[0];
-    const managed = Array.isArray(req.actor?.managed_division_ids) ? req.actor.managed_division_ids.map(String) : [];
-    if (!person || !managed.includes(String(person.division_id))) {
-      fail(403, "Accès refusé : ce pointage concerne un agent d'une autre division.");
-    }
-  }
+  await assertAgentDivision(client, org, req.actor, attendance.agentId);
   return { attendance };
-});
+}, { permission: "presences" });
 
 export const correctPresence = presenceController(async (req, client) => {
   const body = inputBody(req, ["arrival", "departure", "arrivalDate", "departureDate", "reason", "version"]);
   const motif = reason(body.reason), org = req.user.organisation_id;
   const before = await attendanceById(client, org, req.params.id);
+  await assertAgentDivision(client, org, req.actor, before.agentId);
   if (typeof body.version !== "string" || body.version !== before.version) fail(409, "Ce relevé a été modifié. Rechargez-le avant de corriger.");
-
-  if (!isSuperAdminRole(req.actor?.role)) {
-    const person = (await client.query("SELECT division_id FROM personnel WHERE organisation_id=$1 AND id=$2", [org, before.agentId])).rows[0];
-    const managed = Array.isArray(req.actor?.managed_division_ids) ? req.actor.managed_division_ids.map(String) : [];
-    if (!person || !managed.includes(String(person.division_id))) {
-      fail(403, "Accès refusé : cet agent appartient à une autre division.");
-    }
-  }
 
   const arrival = body.arrival || "", departure = body.departure || "";
   if ((arrival && !validTime(arrival)) || (departure && !validTime(departure)) || (departure && !arrival)) fail(400, "Horaires invalides.");
@@ -68,23 +62,16 @@ export const correctPresence = presenceController(async (req, client) => {
     [org, before.id, arrival ? arrivalDate + ' ' + arrival : null, departure ? departureDate + ' ' + departure : null, arrival ? (late ? 'LATE' : 'PRESENT') : 'ABSENT', late, motif]);
   const attendance = await attendanceById(client, org, before.id);
   return { attendance };
-});
+}, { permission: "presences_add" });
 
 export const justifyAbsence = presenceController(async (req, client) => {
   const body = inputBody(req, ["reason", "version"]), motif = reason(body.reason), org = req.user.organisation_id;
   const before = await attendanceById(client, org, req.params.id);
+  await assertAgentDivision(client, org, req.actor, before.agentId);
   if (typeof body.version !== "string" || body.version !== before.version) fail(409, "Ce relevé a été modifié. Rechargez-le.");
   if (!["ABSENT", "JUSTIFIED"].includes(before.status)) fail(409, "Seule une absence peut être justifiée.");
-
-  if (!isSuperAdminRole(req.actor?.role)) {
-    const person = (await client.query("SELECT division_id FROM personnel WHERE organisation_id=$1 AND id=$2", [org, before.agentId])).rows[0];
-    const managed = Array.isArray(req.actor?.managed_division_ids) ? req.actor.managed_division_ids.map(String) : [];
-    if (!person || !managed.includes(String(person.division_id))) {
-      fail(403, "Accès refusé : cet agent appartient à une autre division.");
-    }
-  }
 
   await client.query("UPDATE presences_journalieres SET statut='JUSTIFIED', source='MANUAL', remarque=$3, updated_at=clock_timestamp() WHERE organisation_id=$1 AND id=$2", [org, before.id, motif]);
   const attendance = await attendanceById(client, org, before.id);
   return { attendance };
-});
+}, { permission: "presences_justify" });

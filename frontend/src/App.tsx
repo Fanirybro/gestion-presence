@@ -86,15 +86,28 @@ function Protected() {
     <Outlet />
   );
 }
-import { hasPermission } from "./types";
+import { hasOperationalScope, hasPermission } from "./types";
 
 function PermissionGuard({ permission }: { permission: string }) {
   const { user } = useApp();
-  return hasPermission(user, permission) ? (
+  return hasPermission(user, permission) && hasOperationalScope(user) ? (
     <Outlet />
   ) : (
     <Navigate to="/403" replace />
   );
+}
+
+function Home() {
+  const { user, organisation, db } = useApp();
+  if (!hasOperationalScope(user)) return <Navigate to="/profile" replace />;
+  if (hasPermission(user, "dashboard")) return <Dashboard />;
+  if (hasPermission(user, "scan") && (organisation?.pointage_qr ?? db.settings.pointage_qr)) {
+    return <Navigate to="/scan" replace />;
+  }
+  if (hasPermission(user, "kiosk") && (organisation?.pointage_facial ?? db.settings.pointage_facial)) {
+    return <Navigate to="/kiosk" replace />;
+  }
+  return <Navigate to="/profile" replace />;
 }
 
 function ErrorPage({ forbidden = false }: { forbidden?: boolean }) {
@@ -154,7 +167,7 @@ export default function App() {
                 <Route path="/organisation" element={<OrganisationSetup />} />
                 <Route element={<Protected />}>
                   <Route element={<DashboardLayout />}>
-                    <Route index element={<Dashboard />} />
+                    <Route index element={<Home />} />
                     <Route element={<PermissionGuard permission="scan" />}>
                       <Route path="/scan" element={<Scan />} />
                     </Route>
@@ -185,10 +198,9 @@ export default function App() {
                       />
                     </Route>
                     <Route element={<PermissionGuard permission="presences_add" />}>
-                      <Route
-                        path="/presences/ajouter"
-                        element={<ForgottenAttendance />}
-                      />
+                      <Route element={<PermissionGuard permission="presences" />}>
+                        <Route path="/presences/ajouter" element={<ForgottenAttendance />} />
+                      </Route>
                     </Route>
                     <Route element={<PermissionGuard permission="reports" />}>
                       <Route path="/reports" element={<Reports />} />
@@ -198,12 +210,18 @@ export default function App() {
                     <Route path="/403" element={<ErrorPage forbidden />} />
                     <Route element={<PermissionGuard permission="agents" />}>
                       <Route path="/agents" element={<Agents />} />
+                    </Route>
+                    <Route element={<PermissionGuard permission="agents_badges" />}>
                       <Route path="/agents/badges" element={<AgentBadges />} />
+                    </Route>
+                    <Route element={<PermissionGuard permission="agents_manage" />}>
                       <Route
                         path="/agents/new"
                         element={<AgentForm key="new" />}
                       />
-                      <Route path="/agents/:id/edit" element={<AgentForm />} />
+                      <Route element={<PermissionGuard permission="agents" />}>
+                        <Route path="/agents/:id/edit" element={<AgentForm />} />
+                      </Route>
                     </Route>
                     <Route element={<PermissionGuard permission="departments" />}>
                       <Route path="/departments" element={<DepartmentsPage />} />

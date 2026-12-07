@@ -90,19 +90,17 @@ export default function Reports() {
   );
 
   const { data: serverPresences, isPending: presencesPending } = useQuery({
-    queryKey: ["presences", monthStart, monthEnd],
-    queryFn: () => presencesApi.list(monthStart, monthEnd),
+    queryKey: ["presences", "rapports", user?.organisationId, user?.id, user?.managed_division_ids, monthStart, monthEnd],
+    queryFn: () => presencesApi.report(monthStart, monthEnd),
     enabled: Boolean(monthStart && monthEnd),
   });
 
-  const attendanceSource = serverPresences?.attendance ?? db.attendance;
-
   // Filtered Attendance for target agents in month
   const monthAttendance = useMemo(() => {
-    return attendanceSource.filter(
+    return (serverPresences?.attendance ?? []).filter(
       (p) => targetAgentIds.has(p.agentId) && p.date >= monthStart && p.date <= monthEnd,
     );
-  }, [attendanceSource, targetAgentIds, monthStart, monthEnd]);
+  }, [serverPresences?.attendance, targetAgentIds, monthStart, monthEnd]);
 
   // Active Departments
   const activeDepartments = useMemo(() => {

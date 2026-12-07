@@ -118,7 +118,7 @@ export function Presences({
   }, [searchParams, db.agents]);
   const [department, setDepartment] = useState("");
   const [selectedPeriod, setSelectedPeriod] = useState("");
-  const records = useQuery({ queryKey: ["presences", date, mode === "history" ? end : date], queryFn: () => presencesApi.list(date, mode === "history" ? end : date), enabled: date <= end });
+  const records = useQuery({ queryKey: ["presences", user?.organisationId, user?.id, user?.managed_division_ids, date, mode === "history" ? end : date], queryFn: () => presencesApi.list(date, mode === "history" ? end : date), enabled: date <= end });
   const rows = (records.data?.attendance ?? [])
     .filter((p) => {
       const a = db.agents.find((a) => a.id === p.agentId);
@@ -571,7 +571,7 @@ export function PresenceDetails() {
   const client = useQueryClient();
   const [modal, setModal] = useState<"correct" | "justify" | null>(null);
   const [error, setError] = useState("");
-  const detail = useQuery({ queryKey: ["presence", id], queryFn: () => presencesApi.get(id!), enabled: Boolean(id) });
+  const detail = useQuery({ queryKey: ["presence", user?.organisationId, user?.id, user?.managed_division_ids, id], queryFn: () => presencesApi.get(id!), enabled: Boolean(id) });
   if (detail.isPending) return <p role="status">Chargement du relevé…</p>;
   if (detail.isError || !detail.data) return <Empty text={detail.error?.message || "Présence introuvable"} />;
   const p = detail.data.attendance;

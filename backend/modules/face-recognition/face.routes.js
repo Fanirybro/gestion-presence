@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { attachUserIfSession } from "../../middlewares/authMiddlewares.js";
+import { requireAuth, requireOrganisation, requirePermission } from "../../middlewares/authMiddlewares.js";
 import {
   enrollFace,
   checkInFace,
@@ -11,21 +11,27 @@ import {
 
 const router = Router();
 
-// Résolution de l'utilisateur connecté via la session HTTP
-router.use(attachUserIfSession);
+router.use(requireAuth, requireOrganisation);
 
 // Routes principales spécifiées dans le cahier des charges
-router.post("/enroll", enrollFace);
-router.post("/check-in", checkInFace);
+router.post("/enroll", requirePermission("face_enroll"), enrollFace);
+router.post("/check-in", requirePermission("kiosk"), checkInFace);
 
 // Routes pour l'enrôlement du personnel
-router.get("/personnel", listPersonnel);
-router.get("/users", listPersonnel);
-router.delete("/personnel/:id", deleteProfile);
-router.delete("/users/:id", deleteProfile);
+router.get("/personnel", requirePermission("agents", "face_enroll"), listPersonnel);
+router.get("/users", requirePermission("agents", "face_enroll"), listPersonnel);
+router.delete("/personnel/:id", requirePermission("face_enroll"), deleteProfile);
+router.delete("/users/:id", requirePermission("face_enroll"), deleteProfile);
 
 // Historique des pointages et diagnostic
-router.get("/attendances", listAttendances);
-router.get("/health", healthCheck);
+router.get("/attendances", requirePermission("kiosk"), listAttendances);
+router.get("/health", requirePermission("kiosk", "face_enroll"), healthCheck);
+
+router.use((error, _req, res, next) => {
+  if (res.headersSent || !Number.isInteger(error.status) || error.status < 400 || error.status > 599) {
+    return next(error);
+  }
+  return res.status(error.status).json({ message: error.message });
+});
 
 export default router;

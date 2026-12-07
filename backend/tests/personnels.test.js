@@ -14,15 +14,15 @@ test("personnel et départements : HTTP, droits, validation et transactions", as
   process.env.BADGE_SECRET = "personnel-test-secret-with-at-least-32-characters";
   t.after(() => { if (previousSecret === undefined) delete process.env.BADGE_SECRET; else process.env.BADGE_SECRET = previousSecret; });
   const originals = { connect: pool.connect, query: pool.query };
-  let badges, badgeFailure, calls, people, departments, snapshot, role, writeRole, releases;
+  let badges, badgeFailure, calls, people, departments, snapshot, role, writeRole, permissions, managedDivisions, releases;
   function reset() {
-    badges = []; badgeFailure = false; calls = []; people = [{ ...input, id: "2", organisation_id: "7" }];
+    badges = []; badgeFailure = false; calls = []; people = [{ ...input, id: "2", organisation_id: "7", division_id: "4" }];
     departments = [{ id: "4", organisation_id: "7", nom: "Administration", actif: true }];
-    snapshot = null; role = "COORDINATOR"; writeRole = "COORDINATOR"; releases = 0;
+    snapshot = null; role = "COORDINATOR"; writeRole = "COORDINATOR"; permissions = { agents: true }; managedDivisions = ["4"]; releases = 0;
   }
   reset();
   t.beforeEach(reset);
-  const actor = role => ({ id: "1", actif: true, organisation_id: "7", role });
+  const actor = role => ({ id: "1", actif: true, organisation_id: "7", role, permissions, managed_division_ids: managedDivisions });
   pool.query = async sql => {
     assert.match(sql, /LEFT JOIN LATERAL/);
     return { rows: [actor(role)] };
@@ -39,11 +39,11 @@ test("personnel et départements : HTTP, droits, validation et transactions", as
       if (sql.includes("AS today FROM organisations")) return { rows: [{ today: "2026-10-05" }] };
       if (sql.startsWith("SELECT") && sql.includes("FROM personnel p")) {
         assert.match(sql, /p.organisation_id = \$1/);
-        return { rows: structuredClone(people.filter(p => p.organisation_id === values[0] && (values[1] === undefined || p.id === values[1]))) };
+        return { rows: structuredClone(people.filter(p => p.organisation_id === values[0] && (values[1] === undefined || (Array.isArray(values[1]) ? values[1].includes(p.division_id) : p.id === values[1])))) };
       }
       if (sql.startsWith("SELECT") && (sql.includes("FROM departements") || sql.includes("FROM divisions"))) {
         assert.match(sql, /organisation_id = \$1/);
-        return { rows: structuredClone(departments.filter(d => d.organisation_id === values[0] && (values[1] === undefined || d.id === values[1]))) };
+        return { rows: structuredClone(departments.filter(d => d.organisation_id === values[0] && (values[1] === undefined || (Array.isArray(values[1]) ? values[1].includes(d.id) : d.id === values[1])))) };
       }
       if (sql.includes("FROM organisation_members m JOIN users")) {
         assert.match(sql, /m.organisation_id = \$1/);
@@ -52,6 +52,14 @@ test("personnel et départements : HTTP, droits, validation et transactions", as
       if (sql.startsWith("INSERT INTO personnel")) {
         const person = { id: "3", organisation_id: values[0], ...Object.fromEntries(fields.map((key, i) => [key, values[i + 1]])) };
         people.push(person); return { rows: [{ id: person.id }] };
+      }
+      if (sql.startsWith("SELECT id, division_id FROM personnel")) {
+        return { rows: people.filter(person => person.organisation_id === values[0] && values[1].includes(person.id)) };
+      }
+      if (sql.startsWith("UPDATE personnel SET division_id = $1")) {
+        const selected = people.filter(person => person.organisation_id === values[1] && values[2].includes(person.id));
+        selected.forEach(person => { person.division_id = values[0]; });
+        return { rows: selected };
       }
       if (sql.startsWith("UPDATE personnel")) {
         assert.match(sql, /WHERE organisation_id = \$1 AND id = \$2/);
@@ -116,6 +124,45 @@ test("personnel et départements : HTTP, droits, validation et transactions", as
     for (const [path, method, body] of [["/personnels", "POST", input], ["/personnels/2", "PATCH", { actif: false }], ["/departements", "POST", { nom: "Test" }], ["/departements/4", "PATCH", { nom: "Test" }], ["/personnels/membres", "GET", undefined]]) {
       assert.equal((await request(path, method, body)).status, 403);
     }
+  });
+  await t.test("les permissions du responsable et son périmètre sont indépendants", async () => {
+    role = writeRole = "ADMIN";
+    people.push({ ...input, id: "3", organisation_id: "7", division_id: "5" });
+    people.push({ ...input, id: "4", organisation_id: "7", division_id: "6" });
+    departments.push({ id: "5", organisation_id: "7", nom: "Division B", actif: true });
+    permissions = { agents: false, agents_manage: true };
+    assert.equal((await request("/personnels")).status, 403);
+    assert.equal((await request("/personnels/2", "PATCH", { poste: "Chef" })).status, 200);
+    permissions = { agents: true };
+    assert.equal((await request("/personnels/2", "PATCH", { poste: "Chef" })).status, 403);
+    assert.equal((await request("/personnels/2")).status, 200);
+    assert.equal((await request("/personnels/3")).status, 403);
+    const list = await (await request("/personnels")).json();
+    assert.deepEqual(list.personnel.map(person => person.id), ["2"]);
+    const divisions = await (await request("/departements")).json();
+    assert.deepEqual(divisions.divisions.map(division => division.id), ["4"]);
+    managedDivisions = ["4", "5"];
+    assert.equal((await request("/personnels/3")).status, 200);
+    managedDivisions = [];
+    assert.equal((await request("/personnels")).status, 403);
+    role = writeRole = "COORDINATOR";
+    assert.equal((await request("/personnels/4")).status, 200);
+  });
+  await t.test("une affectation de groupe est atomique et vérifie chaque division", async () => {
+    role = writeRole = "ADMIN";
+    permissions = { departments: true, agents_manage: true };
+    departments.push({ id: "5", organisation_id: "7", nom: "Division B", actif: true });
+    people.push({ ...input, id: "3", organisation_id: "7", division_id: "5" });
+    assert.equal((await request("/departements/4/assign-personnels", "POST", { personnel_ids: ["2", "3"] })).status, 403);
+    assert.equal(people[1].division_id, "5");
+    assert.equal((await request("/departements/5/assign-personnels", "POST", { personnel_ids: ["2"] })).status, 403);
+    assert.equal((await request("/personnels/2", "PATCH", { departement_id: "5" })).status, 403);
+    assert.equal((await request("/personnels/3", "PATCH", { poste: "Chef" })).status, 403);
+    assert.equal((await request("/departements/5", "PATCH", { nom: "Autre" })).status, 403);
+    managedDivisions = ["4", "5"];
+    const permitted = await request("/departements/5/assign-personnels", "POST", { personnel_ids: ["2", "2", "3"] });
+    assert.equal(permitted.status, 200);
+    assert.equal((await permitted.json()).count, 2);
   });
   await t.test("création, normalisation et badge dans la même transaction", async () => {
     const res = await request("/personnels", "POST", { ...input, nom: " Rakoto " });

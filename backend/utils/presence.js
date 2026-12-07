@@ -1,5 +1,6 @@
 import pool from "../config/database.js";
-import { loadAccount } from "./account.js";
+import { applyDivisionFilter, assertOperationalScope, assertPersonnelDivisionAccess } from "./divisionAccess.js";
+import { hasEffectivePermission, loadAccount } from "./account.js";
 export function fail(status, message) { throw Object.assign(new Error(message), { status }); }
 export const validId = value => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
 export const validDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= "0001-01-01" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
@@ -13,7 +14,7 @@ export function reason(value) {
   if (typeof value !== "string" || value.trim().length < 5 || value.trim().length > 500) fail(400, "Un motif de 5 à 500 caractères est obligatoire.");
   return value.trim();
 }
-export function presenceController(action, { coordinator = false } = {}) {
+export function presenceController(action, { permission }) {
   return async (req, res, next) => {
     let client;
     try {
@@ -23,7 +24,8 @@ export function presenceController(action, { coordinator = false } = {}) {
       await client.query("SELECT id FROM organisations WHERE id = $1 FOR UPDATE", [req.user.organisation_id]);
       const actor = await loadAccount(client, { id: String(req.session.userId), organisationId: req.user.organisation_id });
       if (!actor?.actif || String(actor.organisation_id) !== String(req.user.organisation_id)) fail(403, "Accès non autorisé.");
-      if (coordinator && actor.role !== "SUPERADMIN" && actor.role !== "COORDINATOR") fail(403, "Accès non autorisé.");
+      if (!hasEffectivePermission(actor, permission)) fail(403, "Accès non autorisé.");
+      assertOperationalScope(actor);
       req.actor = actor;
       const result = await action(req, client);
       await client.query("COMMIT");
@@ -50,9 +52,16 @@ export async function attendanceById(client, org, id) {
   return row;
 }
 
+export async function assertAgentDivision(client, org, actor, agentId) {
+  const { rows } = await client.query("SELECT division_id FROM personnel WHERE organisation_id=$1 AND id=$2", [org, agentId]);
+  assertPersonnelDivisionAccess(actor, rows[0]);
+}
+
 // Materialize missing absences per slot (MATIN, APRES_MIDI, SOIR) as soon as its cutoff has passed.
 // Never replace an arrival or an explicit manual correction.
-export async function reconcileAbsences(client, org, start, end) {
+export async function reconcileAbsences(client, org, start, end, actor = "COORDINATOR") {
+  const params = [org, start, end];
+  const scope = applyDivisionFilter(actor, params);
   await client.query(`WITH days AS (
     SELECT generate_series($2::date, $3::date, interval '1 day')::date AS day
   ), expected AS (
@@ -64,7 +73,7 @@ export async function reconcileAbsences(client, org, start, end) {
         AND d.day BETWEEN a.date_debut AND a.date_fin AND (a.type IN ('LEAVE', 'MISSION') OR
           (NOT h.fin_jour_suivant AND a.heure_debut <= h.heure_debut AND a.heure_fin >= h.heure_fin))) AS justified
     FROM days d JOIN organisations o ON o.id = $1
-    JOIN personnel p ON p.organisation_id = o.id AND p.actif = true
+    JOIN personnel p ON p.organisation_id = o.id AND p.actif = true${scope}
       AND d.day >= (p.created_at AT TIME ZONE o.fuseau_horaire)::date
       AND (p.date_embauche IS NULL OR d.day >= least(p.date_embauche, (CURRENT_TIMESTAMP AT TIME ZONE o.fuseau_horaire)::date))
     JOIN horaires_travail h ON h.organisation_id = o.id AND h.jour_travaille = true AND h.jour_semaine = extract(dow FROM d.day)
@@ -72,7 +81,7 @@ export async function reconcileAbsences(client, org, start, end) {
     SELECT $1, person, day, periode, CASE WHEN justified THEN 'JUSTIFIED' ELSE 'ABSENT' END, 0, 'AUTOMATIC' FROM expected WHERE cutoff <= CURRENT_TIMESTAMP
     ON CONFLICT (organisation_id, personnel_id, date_presence, periode) DO UPDATE SET statut = EXCLUDED.statut, updated_at = now()
     WHERE presences_journalieres.source = 'AUTOMATIC' AND presences_journalieres.arrivee_at IS NULL
-      AND presences_journalieres.statut IS DISTINCT FROM EXCLUDED.statut`, [org, start, end]);
+      AND presences_journalieres.statut IS DISTINCT FROM EXCLUDED.statut`, params);
 }
 
 export function lateForArrival(schedules, date, arrivalDate, time) {

@@ -40,7 +40,7 @@ export default function AuthorizedAbsences() {
   const canManage = hasPermission(user, "leaves");
   const client = useQueryClient();
   const query = useQuery({
-    queryKey: ["authorized-absences", user?.organisationId, user?.id],
+    queryKey: ["authorized-absences", user?.organisationId, user?.id, user?.managed_division_ids],
     queryFn: authorizedAbsences.list,
     retry: false,
   });
@@ -381,7 +381,7 @@ export default function AuthorizedAbsences() {
             record={editing === "new" ? undefined : editing}
             close={() => setEditing(null)}
             saved={(rows) => {
-              client.setQueryData(["authorized-absences", user?.organisationId, user?.id], rows);
+              client.setQueryData(["authorized-absences", user?.organisationId, user?.id, user?.managed_division_ids], rows);
               setEditing(null);
               notify("Absence autorisée enregistrée.");
             }}
@@ -421,7 +421,7 @@ export default function AuthorizedAbsences() {
                   setError("");
                   try {
                     client.setQueryData(
-                      ["authorized-absences", user?.organisationId, user?.id],
+                      ["authorized-absences", user?.organisationId, user?.id, user?.managed_division_ids],
                       await authorizedAbsences.cancel(cancelling.id, cancelling.version),
                     );
                     setCancelling(null);
@@ -462,7 +462,7 @@ function AbsenceForm({
 
   const availableAgents = db.agents.filter((a) => {
     const matchesScope =
-      isCoordinator || managedDivs.length === 0 || managedDivs.includes(String(a.departmentId));
+      isCoordinator || managedDivs.includes(String(a.departmentId));
     return (a.isActive || a.id === record?.agentId) && matchesScope;
   });
 

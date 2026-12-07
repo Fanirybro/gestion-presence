@@ -13,9 +13,8 @@ import {
 import { useApp } from "../../app/context";
 import { Back, Field, Heading } from "../../components/ui";
 import { fullName } from "../../utils";
+import { hasPermission, isSuperAdmin, type Agent } from "../../types";
 import { personnelApi, type PersonnelInput } from "../../services/personnel";
-import type { Agent } from "../../types";
-import { isSuperAdmin } from "../../types";
 import "../onboarding.css";
 
 const STANDARD_METADATA_KEYS = new Set([
@@ -65,7 +64,6 @@ export function FormulairePersonnel({ agent }: { agent?: Agent }) {
     departement_id:
       agent?.departmentId ??
       (managedDivisions.length === 1 ? managedDivisions[0] : ""),
-    utilisateur_id: null,
     date_naissance: agent?.birthDate ?? "",
     date_embauche: agent?.hireDate || null,
     poste: agent?.position ?? "",
@@ -188,7 +186,12 @@ export function FormulairePersonnel({ agent }: { agent?: Agent }) {
         notify("Nouvel agent enregistré avec succès.");
       }
       await refreshPersonnel();
-      navigate("/agents");
+      navigate(hasPermission(user, "agents") ? "/agents" : "/agents/new");
+      if (!hasPermission(user, "agents")) {
+        setFormulaire({ nom: "", prenom: "", date_naissance: "", departement_id: managedDivisions.length === 1 ? managedDivisions[0] : "", actif: true });
+        setMetadata({ statut_administratif: "FONCTIONNAIRE", sexe: "H" });
+        setCurrentStep(1);
+      }
     } catch (err) {
       setErreur((err as Error).message);
     } finally {

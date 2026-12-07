@@ -1,5 +1,4 @@
-import type { Agent, SchedulePeriod } from "../types";
-import type { PresenceRecord } from "./presences";
+import type { Agent, Attendance, SchedulePeriod } from "../types";
 import type { AuthorizedAbsence } from "./authorizedAbsences";
 import { fullName } from "../utils";
 
@@ -14,7 +13,7 @@ export interface FichePresenceOptions {
   logoUrl?: string | null;
   lieu?: string; // Ville (ex: Toliara)
   agents: Agent[];
-  attendances: PresenceRecord[];
+  attendances: Attendance[];
   absencesAutorisees?: AuthorizedAbsence[];
   divisions?: { id: string; name: string }[];
 }

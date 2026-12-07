@@ -1,4 +1,39 @@
 import pool from "../../config/database.js";
+import { applyDivisionFilter, assertOperationalScope, assertPersonnelDivisionAccess } from "../../utils/divisionAccess.js";
+import { hasEffectivePermission, loadAccount } from "../../utils/account.js";
+import { fail } from "../../utils/presence.js";
+
+async function faceTransaction(orgId, actor, permission, action) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT id FROM organisations WHERE id = $1 FOR UPDATE", [orgId]);
+    const current = await loadAccount(client, { id: String(actor.id), organisationId: orgId });
+    if (!current?.actif || String(current.organisation_id) !== String(orgId) || !hasEffectivePermission(current, permission)) {
+      fail(403, "Accès non autorisé.");
+    }
+    assertOperationalScope(current);
+    const result = await action(client, current);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function findPersonnel(db, targetId, orgId, actor, activeOnly = false) {
+  const { rows: [target] } = await db.query(`
+    SELECT p.id, p.nom, p.prenom, p.poste, p.division_id, p.actif, d.nom AS departement_nom
+    FROM personnel p LEFT JOIN divisions d ON d.id = p.division_id AND d.organisation_id = p.organisation_id
+    WHERE p.id = $1 AND p.organisation_id = $2`, [targetId, orgId]);
+  if (!target) fail(404, "Personnel introuvable dans votre organisation.");
+  assertPersonnelDivisionAccess(actor, target);
+  if (activeOnly && !target.actif) fail(400, "Ce personnel est inactif.");
+  return target;
+}
 
 function getPythonServiceUrl() {
   let url = process.env.PYTHON_SERVICE_URL || "http://127.0.0.1:8000";
@@ -27,7 +62,7 @@ export class FaceService {
   }
 
   // Enrôlement du profil facial d'un agent
-  static async enroll(targetId, imageBase64, organisationId = null, accessibleDivisions = null) {
+  static async enroll(targetId, imageBase64, organisationId, actor) {
     if (!targetId) {
       throw Object.assign(new Error("L'identifiant du personnel est requis."), { status: 400 });
     }
@@ -35,45 +70,8 @@ export class FaceService {
       throw Object.assign(new Error("Une image au format base64 est requise."), { status: 400 });
     }
 
-    // Recherche de l'agent
-    let personQuery = `SELECT p.id, p.nom, p.prenom, p.poste, p.organisation_id, p.division_id, p.actif, d.nom as departement_nom, d.nom as division_nom
-       FROM personnel p
-       LEFT JOIN divisions d ON d.id = p.division_id
-       WHERE p.id = $1`;
-    const personParams = [targetId];
-    if (organisationId) {
-      personQuery += " AND p.organisation_id = $2";
-      personParams.push(organisationId);
-    }
-    const personRes = await pool.query(personQuery, personParams);
-
-    let isPersonnel = true;
-    let target = personRes.rows[0];
-
-    // Fallback users si non trouvé dans personnel
-    if (!target && !organisationId) {
-      const userRes = await pool.query(
-        "SELECT id, nom, prenom, email, actif FROM users WHERE id = $1",
-        [targetId]
-      );
-      if (userRes.rows[0]) {
-        target = userRes.rows[0];
-        isPersonnel = false;
-      }
-    }
-
-    if (!target) {
-      throw Object.assign(new Error(`Personnel #${targetId} introuvable.`), { status: 404 });
-    }
-    if (!target.actif) {
-      throw Object.assign(new Error("Impossible d'enrôler un personnel inactif."), { status: 400 });
-    }
-
-    if (target && isPersonnel && accessibleDivisions !== null) {
-      if (!accessibleDivisions.includes(String(target.division_id))) {
-        throw Object.assign(new Error("Accès refusé : cet agent appartient à une autre division."), { status: 403 });
-      }
-    }
+    assertOperationalScope(actor);
+    const target = await findPersonnel(pool, targetId, organisationId, actor, true);
 
     // Appel au service Python
     const baseUrl = getPythonServiceUrl();
@@ -109,27 +107,15 @@ export class FaceService {
 
     // Sauvegarde du vecteur facial
     const embeddingJson = JSON.stringify(aiData.embedding);
-    let dbRes;
-
-    if (isPersonnel) {
-      const query = `
+    const dbRes = await faceTransaction(organisationId, actor, "face_enroll", async (client, current) => {
+      await findPersonnel(client, target.id, organisationId, current, true);
+      return client.query(`
         INSERT INTO face_profiles (personnel_id, face_embedding, updated_at)
         VALUES ($1, $2::json, now())
         ON CONFLICT (personnel_id) WHERE (personnel_id IS NOT NULL)
         DO UPDATE SET face_embedding = EXCLUDED.face_embedding, updated_at = now()
-        RETURNING id, personnel_id, created_at, updated_at;
-      `;
-      dbRes = await pool.query(query, [target.id, embeddingJson]);
-    } else {
-      const query = `
-        INSERT INTO face_profiles (user_id, face_embedding, updated_at)
-        VALUES ($1, $2::json, now())
-        ON CONFLICT (user_id)
-        DO UPDATE SET face_embedding = EXCLUDED.face_embedding, updated_at = now()
-        RETURNING id, user_id, created_at, updated_at;
-      `;
-      dbRes = await pool.query(query, [target.id, embeddingJson]);
-    }
+        RETURNING id, personnel_id, created_at, updated_at`, [target.id, embeddingJson]);
+    });
 
     return {
       success: true,
@@ -146,36 +132,18 @@ export class FaceService {
   }
 
   // Pointage par scan facial
-  static async checkIn(imageBase64, options = {}) {
+  static async checkIn(imageBase64, { organisationId, actor }) {
     if (!imageBase64 || typeof imageBase64 !== "string") {
       throw Object.assign(new Error("Une image au format base64 est requise."), { status: 400 });
     }
 
-    // Profils faciaux existants filtrés par organisation si disponible
-    let profilesQuery = `
-      SELECT fp.personnel_id, fp.face_embedding, p.nom, p.prenom, p.poste, p.organisation_id, d.nom as departement_nom, d.nom as division_nom
-      FROM face_profiles fp
-      JOIN personnel p ON p.id = fp.personnel_id
-      LEFT JOIN divisions d ON d.id = p.division_id
-      WHERE p.actif = true
-    `;
-    const profileParams = [];
-    if (options.organisationId) {
-      profilesQuery += " AND p.organisation_id = $1";
-      profileParams.push(options.organisationId);
-    }
-    const profilesRes = await pool.query(profilesQuery, profileParams);
-    let knownRows = profilesRes.rows;
-
-    if (knownRows.length === 0 && !options.organisationId) {
-      const userProfiles = await pool.query(`
-        SELECT fp.user_id as personnel_id, fp.face_embedding, u.nom, u.prenom, '' as poste, null as organisation_id, '' as departement_nom
-        FROM face_profiles fp
-        JOIN users u ON u.id = fp.user_id
-        WHERE u.actif = true
-      `);
-      knownRows = userProfiles.rows;
-    }
+    assertOperationalScope(actor);
+    const params = [organisationId];
+    const scope = applyDivisionFilter(actor, params);
+    const { rows: knownRows } = await pool.query(`
+      SELECT fp.id, fp.personnel_id, fp.face_embedding, fp.updated_at::text AS version
+      FROM face_profiles fp JOIN personnel p ON p.id = fp.personnel_id
+      WHERE p.actif = true AND p.organisation_id = $1${scope}`, params);
 
     if (knownRows.length === 0) {
       return {
@@ -200,7 +168,7 @@ export class FaceService {
         body: JSON.stringify({
           image: imageBase64,
           known_faces,
-          threshold: options.threshold || 0.55,
+          threshold: 0.55,
         }),
         signal: AbortSignal.timeout(35000),
       });
@@ -231,219 +199,117 @@ export class FaceService {
       };
     }
 
-    // Gestion de l'arrivée / départ
-    const matchedPersonnelId = verifyResult.user_id;
-    const agent = knownRows.find((a) => String(a.personnel_id) === String(matchedPersonnelId));
+    const matchedProfile = knownRows.find(row => String(row.personnel_id) === String(verifyResult.user_id));
+    if (!matchedProfile) return { match: false, message: "Visage non reconnu.", confidence: 0 };
 
-    const lastAttendanceRes = await pool.query(
-      "SELECT type, horodatage AS timestamp FROM pointages WHERE personnel_id = $1 ORDER BY horodatage DESC, id DESC LIMIT 1",
-      [matchedPersonnelId]
-    );
-    const last = lastAttendanceRes.rows[0];
+    return faceTransaction(organisationId, actor, "kiosk", async (client, current) => {
+      const id = matchedProfile.personnel_id;
+      const agent = await findPersonnel(client, id, organisationId, current, true);
+      const { rowCount } = await client.query(
+        "SELECT id FROM face_profiles WHERE id = $1 AND personnel_id = $2 AND updated_at::text IS NOT DISTINCT FROM $3",
+        [matchedProfile.id, id, matchedProfile.version]
+      );
+      if (!rowCount) return { match: false, message: "Profil facial modifié. Recommencez le pointage.", confidence: 0 };
 
-    // Ignorer si double scan dans les 30 secondes
-    if (last && (new Date() - new Date(last.timestamp)) < 30000) {
-      return {
-        match: true,
-        alreadyProcessed: true,
-        type: last.type,
-        confidence: verifyResult.confidence,
-        personnel: {
-          id: matchedPersonnelId,
-          nom: agent?.nom || "",
-          prenom: agent?.prenom || "",
-          poste: agent?.poste || "",
-          departement_nom: agent?.departement_nom || "",
-        },
-        message: `Pointage déjà enregistré pour ${agent?.prenom} ${agent?.nom}.`,
-      };
-    }
-
-    let nextType = "ARRIVAL";
-    let clock = null;
-    let schedule = null;
-    let currentSlot = "MATIN";
-    let previous = null;
-
-    if (agent?.organisation_id) {
-      clock = (await pool.query(
-        `SELECT CURRENT_TIMESTAMP AS now, 
+      const personnel = { id, nom: agent.nom, prenom: agent.prenom, poste: agent.poste || "", departement_nom: agent.departement_nom || "" };
+      const confidence = verifyResult.confidence;
+      const { rows: [clock] } = await client.query(
+        `SELECT CURRENT_TIMESTAMP AS now,
                 to_char(CURRENT_TIMESTAMP AT TIME ZONE fuseau_horaire, 'YYYY-MM-DD') AS date,
                 to_char(CURRENT_TIMESTAMP AT TIME ZONE fuseau_horaire, 'HH24:MI') AS time,
                 extract(dow FROM CURRENT_TIMESTAMP AT TIME ZONE fuseau_horaire)::int AS day,
                 pointage_facial
-         FROM organisations WHERE id = $1`,
-        [agent.organisation_id]
-      )).rows[0];
-
-      if (clock && clock.pointage_facial === false) {
-        return {
-          match: false,
-          confidence: verifyResult.confidence,
-          message: "Le pointage par reconnaissance faciale est désactivé pour cette organisation.",
-        };
+         FROM organisations WHERE id = $1`, [organisationId]
+      );
+      if (!clock?.pointage_facial) {
+        return { match: false, confidence, message: "Le pointage par reconnaissance faciale est désactivé pour cette organisation." };
       }
 
-      if (clock) {
-        const schedules = (await pool.query(
-          `SELECT jour_semaine, periode, fin_jour_suivant, to_char(heure_debut, 'HH24:MI') AS start,
-                  to_char(heure_fin, 'HH24:MI') AS end, to_char(heure_limite_absence, 'HH24:MI') AS cutoff,
-                  tolerance_retard_minutes AS tolerance
-           FROM horaires_travail
-           WHERE organisation_id = $1 AND jour_travaille = true ORDER BY heure_debut`,
-          [agent.organisation_id]
-        )).rows;
+      const { rows: [last] } = await client.query(
+        "SELECT type, horodatage AS timestamp FROM pointages WHERE personnel_id = $1 AND organisation_id = $2 ORDER BY horodatage DESC, id DESC LIMIT 1",
+        [id, organisationId]
+      );
+      if (last && new Date(clock.now) - new Date(last.timestamp) < 30000) {
+        return { match: true, alreadyProcessed: true, type: last.type, confidence, personnel,
+          message: `Pointage déjà enregistré pour ${agent.prenom} ${agent.nom}.` };
+      }
 
-        previous = schedules.find(s => s.jour_semaine === (clock.day + 6) % 7 && s.fin_jour_suivant && clock.time < s.end);
-        const today = schedules.filter(s => s.jour_semaine === clock.day);
-        schedule = previous ?? today.find(s => clock.time >= s.start && (s.fin_jour_suivant || clock.time < s.end)) ?? today.find(s => clock.time < s.start) ?? today.at(-1);
-        currentSlot = schedule?.periode || "MATIN";
+      const { rows: schedules } = await client.query(
+        `SELECT jour_semaine, periode, fin_jour_suivant, to_char(heure_debut, 'HH24:MI') AS start,
+                to_char(heure_fin, 'HH24:MI') AS end, to_char(heure_limite_absence, 'HH24:MI') AS cutoff,
+                tolerance_retard_minutes AS tolerance FROM horaires_travail
+         WHERE organisation_id = $1 AND jour_travaille = true ORDER BY heure_debut`, [organisationId]
+      );
+      const previous = schedules.find(slot => slot.jour_semaine === (clock.day + 6) % 7 && slot.fin_jour_suivant && clock.time < slot.end);
+      const today = schedules.filter(slot => slot.jour_semaine === clock.day);
+      const schedule = previous ?? today.find(slot => clock.time >= slot.start && (slot.fin_jour_suivant || clock.time < slot.end))
+        ?? today.find(slot => clock.time < slot.start) ?? today.at(-1);
+      const slot = schedule?.periode || "MATIN";
+      let date = clock.date;
+      if (previous) {
+        const day = new Date(`${date}T12:00:00Z`);
+        day.setUTCDate(day.getUTCDate() - 1);
+        date = day.toISOString().slice(0, 10);
+      }
 
-        let slotDate = clock.date;
-        if (previous) {
-          const day = new Date(`${slotDate}T12:00:00Z`);
-          day.setUTCDate(day.getUTCDate() - 1);
-          slotDate = day.toISOString().slice(0, 10);
-        }
-
-        // Créneau en cours déjà ouvert ?
-        const currentOpen = (await pool.query(
-          `SELECT id FROM presences_journalieres 
-           WHERE organisation_id = $1 AND personnel_id = $2 AND date_presence = $3 AND periode = $4
-             AND arrivee_at IS NOT NULL AND depart_at IS NULL 
-           LIMIT 1`,
-          [agent.organisation_id, matchedPersonnelId, slotDate, currentSlot]
-        )).rows[0];
-
-        nextType = currentOpen ? "DEPARTURE" : "ARRIVAL";
-
-        if (nextType === "ARRIVAL" && schedule?.cutoff) {
-          const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
-          const arrivalMin = minutes(clock.time) + (previous ? 1440 : 0);
-          const cutoffMin = minutes(schedule.cutoff) + (schedule.fin_jour_suivant && schedule.cutoff < schedule.start ? 1440 : 0);
-          if (arrivalMin > cutoffMin) {
-            const periodeName = currentSlot.toLowerCase();
-            return {
-              match: true,
-              rejected: true,
-              confidence: verifyResult.confidence,
-              personnel: {
-                id: matchedPersonnelId,
-                nom: agent?.nom || "",
-                prenom: agent?.prenom || "",
-                poste: agent?.poste || "",
-                departement_nom: agent?.departement_nom || "",
-              },
-              cutoff: schedule.cutoff,
-              slot: periodeName,
-              message: `Heure limite de retard dépassée (${schedule.cutoff}). Pointage non validé.`,
-            };
-          }
+      const { rows: [open] } = await client.query(
+        `SELECT id FROM presences_journalieres
+         WHERE organisation_id = $1 AND personnel_id = $2 AND date_presence = $3 AND periode = $4
+           AND arrivee_at IS NOT NULL AND depart_at IS NULL LIMIT 1`, [organisationId, id, date, slot]
+      );
+      const type = open ? "DEPARTURE" : "ARRIVAL";
+      const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+      const arrivalMinutes = minutes(clock.time) + (previous ? 1440 : 0);
+      if (!open && schedule?.cutoff) {
+        const cutoff = minutes(schedule.cutoff) + (schedule.fin_jour_suivant && schedule.cutoff < schedule.start ? 1440 : 0);
+        if (arrivalMinutes > cutoff) {
+          return { match: true, rejected: true, confidence, personnel, cutoff: schedule.cutoff, slot: slot.toLowerCase(),
+            message: `Heure limite de retard dépassée (${schedule.cutoff}). Pointage non validé.` };
         }
       }
-    } else {
-      nextType = last?.type === "ARRIVAL" ? "DEPARTURE" : "ARRIVAL";
-    }
 
-    // Sauvegarde du pointage dans la table unifiée pointages
-    const orgId = agent?.organisation_id || options.organisationId;
-    const insertQuery = `
-      INSERT INTO pointages (organisation_id, personnel_id, type, confidence, source, horodatage, cle_idempotence)
-      VALUES ($1, $2, $3, $4, 'FACE_RECOGNITION', now(), gen_random_uuid())
-      RETURNING id, organisation_id, personnel_id, type, horodatage AS timestamp, confidence, source;
-    `;
-    const attendanceRes = await pool.query(insertQuery, [
-      orgId,
-      matchedPersonnelId,
-      nextType,
-      verifyResult.confidence,
-    ]);
-    const attendanceRecord = attendanceRes.rows[0];
-
-    // Synchro avec presences_journalieres
-    if (agent?.organisation_id && clock) {
-      try {
-        let date = clock.date;
-        if (previous) {
-          const day = new Date(`${date}T12:00:00Z`);
-          day.setUTCDate(day.getUTCDate() - 1);
-          date = day.toISOString().slice(0, 10);
+      const { rows: [attendance] } = await client.query(
+        `INSERT INTO pointages (organisation_id, personnel_id, type, confidence, source, horodatage, cle_idempotence)
+         VALUES ($1, $2, $3, $4, 'FACE_RECOGNITION', now(), gen_random_uuid())
+         RETURNING id, organisation_id, personnel_id, type, horodatage AS timestamp, confidence, source`,
+        [organisationId, id, type, confidence]
+      );
+      if (open) {
+        await client.query("UPDATE presences_journalieres SET depart_at = $3, updated_at = now() WHERE organisation_id = $1 AND id = $2",
+          [organisationId, open.id, clock.now]);
+      } else {
+        const { rows: [stale] } = await client.query(
+          `SELECT id FROM presences_journalieres
+           WHERE organisation_id = $1 AND personnel_id = $2 AND arrivee_at IS NOT NULL AND depart_at IS NULL
+           ORDER BY date_presence DESC, id DESC LIMIT 1`, [organisationId, id]
+        );
+        if (stale) {
+          await client.query("UPDATE presences_journalieres SET depart_at = $3, updated_at = now() WHERE organisation_id = $1 AND id = $2",
+            [organisationId, stale.id, clock.now]);
         }
-
-        const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
-        const late = schedule ? Math.max(0, minutes(clock.time) + (previous ? 1440 : 0) - minutes(schedule.start) - schedule.tolerance) : 0;
-
-        if (nextType === "ARRIVAL") {
-          // Fermer un éventuel créneau non clôturé
-          const staleOpen = (await pool.query(
-            `SELECT id FROM presences_journalieres 
-             WHERE organisation_id = $1 AND personnel_id = $2 AND arrivee_at IS NOT NULL AND depart_at IS NULL 
-             ORDER BY date_presence DESC, id DESC LIMIT 1`,
-            [agent.organisation_id, matchedPersonnelId]
-          )).rows[0];
-          if (staleOpen) {
-            await pool.query(
-              "UPDATE presences_journalieres SET depart_at = $3, updated_at = now() WHERE organisation_id = $1 AND id = $2",
-              [agent.organisation_id, staleOpen.id, clock.now]
-            );
-          }
-
-          await pool.query(
-            `INSERT INTO presences_journalieres (organisation_id, personnel_id, date_presence, periode, arrivee_at, statut, retard_minutes, source)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, 'AUTOMATIC')
-             ON CONFLICT (organisation_id, personnel_id, date_presence, periode) 
-             DO UPDATE SET 
-               arrivee_at = coalesce(presences_journalieres.arrivee_at, EXCLUDED.arrivee_at),
-               statut = CASE WHEN presences_journalieres.arrivee_at IS NULL THEN EXCLUDED.statut ELSE presences_journalieres.statut END,
-               retard_minutes = CASE WHEN presences_journalieres.arrivee_at IS NULL THEN EXCLUDED.retard_minutes ELSE presences_journalieres.retard_minutes END,
-               updated_at = now()`,
-            [agent.organisation_id, matchedPersonnelId, date, currentSlot, clock.now, late ? "LATE" : "PRESENT", late]
-          );
-        } else {
-          const open = (await pool.query(
-            `SELECT id FROM presences_journalieres 
-             WHERE organisation_id = $1 AND personnel_id = $2 AND date_presence = $3 AND periode = $4 AND arrivee_at IS NOT NULL AND depart_at IS NULL 
-             ORDER BY date_presence DESC, id DESC LIMIT 1`,
-            [agent.organisation_id, matchedPersonnelId, date, currentSlot]
-          )).rows[0];
-          if (open) {
-            await pool.query(
-              `UPDATE presences_journalieres 
-               SET depart_at = $3, updated_at = now() 
-               WHERE organisation_id = $1 AND id = $2`,
-              [agent.organisation_id, open.id, clock.now]
-            );
-          }
-        }
-      } catch (syncErr) {
-        console.warn("Synchro presences_journalieres:", syncErr.message);
+        const late = schedule ? Math.max(0, arrivalMinutes - minutes(schedule.start) - schedule.tolerance) : 0;
+        await client.query(
+          `INSERT INTO presences_journalieres (organisation_id, personnel_id, date_presence, periode, arrivee_at, statut, retard_minutes, source)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'AUTOMATIC')
+           ON CONFLICT (organisation_id, personnel_id, date_presence, periode) DO UPDATE SET
+             arrivee_at = coalesce(presences_journalieres.arrivee_at, EXCLUDED.arrivee_at),
+             statut = CASE WHEN presences_journalieres.arrivee_at IS NULL THEN EXCLUDED.statut ELSE presences_journalieres.statut END,
+             retard_minutes = CASE WHEN presences_journalieres.arrivee_at IS NULL THEN EXCLUDED.retard_minutes ELSE presences_journalieres.retard_minutes END,
+             updated_at = now()`,
+          [organisationId, id, date, slot, clock.now, late ? "LATE" : "PRESENT", late]
+        );
       }
-    }
-
-    const actionLabel = nextType === "ARRIVAL" ? "Arrivée" : "Départ";
-    return {
-      match: true,
-      attendance: attendanceRecord,
-      type: nextType,
-      confidence: verifyResult.confidence,
-      personnel: {
-        id: matchedPersonnelId,
-        nom: agent?.nom || "",
-        prenom: agent?.prenom || "",
-        poste: agent?.poste || "",
-        departement_nom: agent?.departement_nom || "",
-      },
-      message: `${actionLabel} enregistrée pour ${agent?.prenom} ${agent?.nom}.`,
-    };
+      const message = type === "ARRIVAL" ? "Arrivée enregistrée" : "Départ enregistré";
+      return { match: true, attendance, type, confidence, personnel, message: `${message} pour ${agent.prenom} ${agent.nom}.` };
+    });
   }
 
-  static async listPersonnelWithEnrollmentStatus(organisationId = null, accessibleDivisions = null) {
-    if (!organisationId && process.env.NODE_ENV !== "test") {
-      return [];
-    }
-
-    let query = `
-      SELECT 
+  static async listPersonnelWithEnrollmentStatus(organisationId, actor) {
+    assertOperationalScope(actor);
+    const params = [organisationId];
+    const scope = applyDivisionFilter(actor, params);
+    const query = `
+      SELECT
         p.id,
         p.nom,
         p.prenom,
@@ -458,79 +324,43 @@ export class FaceService {
       FROM personnel p
       LEFT JOIN divisions d ON d.id = p.division_id
       LEFT JOIN face_profiles fp ON fp.personnel_id = p.id
-      WHERE p.actif = true
-    `;
-    const params = [];
-    if (organisationId) {
-      query += " AND p.organisation_id = $1";
-      params.push(organisationId);
-    }
-    if (accessibleDivisions !== null) {
-      params.push(accessibleDivisions);
-      query += ` AND p.division_id::text = ANY($${params.length})`;
-    }
-    query += " ORDER BY p.nom, p.prenom";
+      WHERE p.actif = true AND p.organisation_id = $1${scope}
+      ORDER BY p.nom, p.prenom`;
     const { rows } = await pool.query(query, params);
     return rows;
   }
 
-  static async deleteFaceProfile(targetId, organisationId = null, accessibleDivisions = null) {
-    if (organisationId) {
-      const check = await pool.query(
-        "SELECT id, division_id FROM personnel WHERE id = $1 AND organisation_id = $2",
-        [targetId, organisationId]
-      );
-      if (check.rows.length === 0) {
-        return { success: false, message: "Personnel introuvable dans votre organisation." };
-      }
-      if (accessibleDivisions !== null && !accessibleDivisions.includes(String(check.rows[0].division_id))) {
-        throw Object.assign(new Error("Accès refusé : cet agent appartient à une autre division."), { status: 403 });
-      }
-    }
-    const res = await pool.query(
-      "DELETE FROM face_profiles WHERE personnel_id = $1 OR user_id = $1 RETURNING id",
-      [targetId]
-    );
-    return { success: res.rowCount > 0 };
+  static async deleteFaceProfile(targetId, organisationId, actor) {
+    return faceTransaction(organisationId, actor, "face_enroll", async (client, current) => {
+      await findPersonnel(client, targetId, organisationId, current);
+      const result = await client.query("DELETE FROM face_profiles WHERE personnel_id = $1 RETURNING id", [targetId]);
+      return { success: result.rowCount > 0 };
+    });
   }
 
-  static async getRecentAttendances(limit = 20, orgId = null, accessibleDivisions = null) {
-    // Si aucun orgId n'est fourni et qu'on n'est pas en test unitaire mocké,
-    // on ne doit absolument JAMAIS renvoyer les données d'autres organisations.
-    if (!orgId && process.env.NODE_ENV !== "test") {
-      return [];
-    }
-
-    let whereClause = "";
-    const params = [Math.min(limit, 100)];
-
-    if (orgId) {
-      params.push(orgId);
-      whereClause = `WHERE pt.organisation_id = $2`;
-      if (accessibleDivisions !== null) {
-        params.push(accessibleDivisions);
-        whereClause += ` AND p.division_id::text = ANY($${params.length})`;
-      }
-    }
-
+  static async getRecentAttendances(limit, orgId, actor) {
+    assertOperationalScope(actor);
+    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20;
+    const params = [safeLimit, orgId];
+    const scope = applyDivisionFilter(actor, params);
     const query = `
-      SELECT 
-        pt.id, 
+      SELECT
+        pt.id,
         pt.personnel_id,
         pt.organisation_id,
-        pt.type, 
-        pt.horodatage AS timestamp, 
-        pt.confidence, 
+        pt.type,
+        pt.horodatage AS timestamp,
+        pt.confidence,
         pt.source,
-        coalesce(p.nom, 'Agent') AS nom, 
+        coalesce(p.nom, 'Agent') AS nom,
         coalesce(p.prenom, '') AS prenom,
         coalesce(p.poste, '') AS poste,
         d.nom AS departement_nom,
         d.nom AS division_nom
       FROM pointages pt
-      LEFT JOIN personnel p ON p.id = pt.personnel_id
+      JOIN personnel p ON p.id = pt.personnel_id AND p.organisation_id = pt.organisation_id
       LEFT JOIN divisions d ON d.id = p.division_id
-      ${whereClause}
+      WHERE pt.organisation_id = $2${scope}
       ORDER BY pt.horodatage DESC, pt.id DESC
       LIMIT $1
     `;

@@ -1,3 +1,10 @@
+import { isGlobalDivisionRole } from "./divisionAccess.js";
+
+export function hasEffectivePermission(actor, ...keys) {
+  return Boolean(actor && actor.actif !== false &&
+    (isGlobalDivisionRole(actor) || keys.some(key => actor.permissions?.[key] === true)));
+}
+
 // Le rôle appartient à une adhésion ACTIVE, jamais directement au compte.
 export async function loadAccount(db, { id = null, email = null, organisationId = null } = {}) {
   const { rows } = await db.query(

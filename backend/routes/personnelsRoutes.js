@@ -1,11 +1,12 @@
 import { Router } from "express";
-import { requireAuth, requireOrganisation, requirePermission } from "../middlewares/authMiddlewares.js";
-import { getPersonnels, getPersonnel, createPersonnel, updatePersonnel, deletePersonnel, getPersonnelMembers } from "../controllers/personnelsControllers.js";
+import { requireAuth, requireOrganisation, requirePermission, requireRole } from "../middlewares/authMiddlewares.js";
+import { getPersonnels, getPersonnelDirectory, getPersonnel, createPersonnel, updatePersonnel, deletePersonnel, getPersonnelMembers } from "../controllers/personnelsControllers.js";
 const router = Router();
 router.use(requireAuth, requireOrganisation);
-router.get("/", getPersonnels);
-router.get("/membres", requirePermission("agents", "agents_manage"), getPersonnelMembers);
-router.get("/:id", getPersonnel);
+router.get("/", requirePermission("agents"), getPersonnels);
+router.get("/annuaire", requirePermission("agents_manage", "agents_badges", "dashboard", "departments", "leaves", "presences", "reports"), getPersonnelDirectory);
+router.get("/membres", requireRole("SUPERADMIN"), getPersonnelMembers);
+router.get("/:id", requirePermission("agents"), getPersonnel);
 router.post("/", requirePermission("agents_manage"), createPersonnel);
 router.patch("/:id", requirePermission("agents_manage"), updatePersonnel);
 router.delete("/:id", requirePermission("agents_manage"), deletePersonnel);

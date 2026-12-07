@@ -46,6 +46,12 @@ export function getManagedDivisionIds(actor) {
   return [...ids];
 }
 
+export function assertOperationalScope(actor) {
+  if (getManagedDivisionIds(actor)?.length === 0) {
+    fail(403, "Accès refusé : aucune division ne vous est attribuée.");
+  }
+}
+
 export function canAccessDivision(actor, divisionId) {
   if (!actor || (typeof actor === "object" && actor.actif === false)) {
     return false;

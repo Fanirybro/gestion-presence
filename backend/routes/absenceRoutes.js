@@ -3,8 +3,8 @@ import {requireAuth,requireOrganisation,requirePermission} from "../middlewares/
 import {listAbsences,saveAbsence,cancelAbsence} from "../controllers/absenceControllers.js";
 const router=Router();
 router.use(requireAuth,requireOrganisation);
-router.get("/",listAbsences);
 router.use(requirePermission("leaves"));
+router.get("/",listAbsences);
 router.post("/",saveAbsence);
 router.patch("/:id",saveAbsence);
 router.post("/:id/cancel",cancelAbsence);

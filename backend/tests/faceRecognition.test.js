@@ -1,115 +1,158 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import express from "express";
 import pool from "../config/database.js";
+import router from "../modules/face-recognition/face.routes.js";
 
-process.env.SESSION_SECRET = "test-only-secret-with-more-than-32-characters";
-process.env.NODE_ENV = "test";
-process.env.FRONTEND_URL = "http://localhost:5173";
-
-const { createApp } = await import("../server.js");
-
-test("face-recognition: health, validation and endpoints", async (t) => {
-  // Mock pool.query for unit tests
-  const originalQuery = pool.query;
-  pool.query = async (sql, values) => {
-    if (sql.includes("FROM users") || sql.includes("FROM personnel")) {
-      return {
-        rows: [
-          {
-            id: 1,
-            nom: "Dupont",
-            prenom: "Jean",
-            email: "jean@example.com",
-            actif: true,
-            is_enrolled: false,
-          },
-        ],
-      };
+test("reconnaissance faciale : session, permissions et divisions", async t => {
+  const originals = { query: pool.query, connect: pool.connect, fetch: globalThis.fetch };
+  const people = [
+    { id: "1", nom: "Rakoto", prenom: "Alice", division_id: "4", organisation_id: "7", actif: true },
+    { id: "2", nom: "Rabe", prenom: "Jean", division_id: "5", organisation_id: "7", actif: true },
+    { id: "3", nom: "Ranaivo", prenom: "Zo", division_id: "4", organisation_id: "8", actif: true },
+    { id: "4", nom: "Rasoa", prenom: "Anne", division_id: "4", organisation_id: "7", actif: false },
+  ];
+  const actor = { id: "10", role: "ADMIN", organisation_id: "7", actif: true, managed_division_ids: ["4"] };
+  const aiCalls = [];
+  let writes = [];
+  let moveAfterInference = false;
+  let failDailySummary = false;
+  t.beforeEach(() => {
+    actor.permissions = { agents: true, face_enroll: true, kiosk: true };
+    actor.managed_division_ids = ["4"];
+    aiCalls.length = 0;
+    writes = [];
+    moveAfterInference = false;
+    failDailySummary = false;
+    people[0].division_id = "4";
+  });
+  const allowedPeople = (org, divisions) => people.filter(p => p.organisation_id === org && p.actif && divisions.includes(p.division_id));
+  async function query(sql, values = []) {
+    sql = sql.trim();
+    if (sql.includes("LEFT JOIN LATERAL")) return { rows: [actor] };
+    if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) { writes.push(sql); return { rows: [] }; }
+    if (sql.startsWith("SELECT id FROM organisations")) return { rows: [{ id: "7" }] };
+    if (sql.includes("WHERE p.id = $1 AND p.organisation_id = $2")) {
+      return { rows: people.filter(p => p.id === String(values[0]) && p.organisation_id === values[1]) };
     }
-    if (sql.includes("FROM attendances") || sql.includes("FROM pointages")) {
-      return {
-        rows: [
-          {
-            id: 1,
-            user_id: 1,
-            type: "ARRIVAL",
-            timestamp: new Date().toISOString(),
-            confidence: 0.92,
-            source: "FACE_RECOGNITION",
-            nom: "Dupont",
-            prenom: "Jean",
-            email: "jean@example.com",
-          },
-        ],
-      };
+    if (sql.includes("FROM face_profiles fp JOIN personnel p")) {
+      assert.match(sql, /p.organisation_id = \$1 AND p.division_id::text = ANY\(\$2\)/);
+      return { rows: allowedPeople(...values).map(p => ({ id: p.id, personnel_id: p.id, face_embedding: [0.1], version: "v1" })) };
     }
-    return { rows: [] };
+    if (sql.includes("WHERE p.actif = true AND p.organisation_id = $1")) {
+      return { rows: allowedPeople(...values) };
+    }
+    if (sql.startsWith("INSERT INTO face_profiles")) {
+      writes.push(sql);
+      return { rows: [{ id: "10", personnel_id: values[0] }] };
+    }
+    if (sql.startsWith("DELETE FROM face_profiles")) {
+      assert.match(sql, /^DELETE FROM face_profiles WHERE personnel_id = \$1 RETURNING id$/);
+      return { rowCount: 1, rows: [{ id: "10" }] };
+    }
+    if (sql.startsWith("SELECT id FROM face_profiles")) return { rowCount: 1 };
+    if (sql.includes("FROM pointages pt")) return { rows: allowedPeople(values[1], values[2]) };
+    if (sql.includes("FROM pointages WHERE personnel_id")) return { rows: [] };
+    if (sql.includes("FROM organisations WHERE id") && sql.includes("pointage_facial")) {
+      return { rows: [{ now: "2026-12-07T06:00:00Z", date: "2026-12-07", time: "09:00", day: 1, pointage_facial: true }] };
+    }
+    if (sql.includes("FROM horaires_travail")) return { rows: [] };
+    if (sql.includes("SELECT id FROM presences_journalieres")) return { rows: [] };
+    if (sql.includes("INSERT INTO pointages")) {
+      writes.push(sql);
+      return { rows: [{ id: "80", personnel_id: values[1] }] };
+    }
+    if (sql.includes("INSERT INTO presences_journalieres")) {
+      if (failDailySummary) throw new Error("Échec de la synthèse");
+      writes.push(sql);
+      return { rows: [] };
+    }
+    throw new Error(`Requête inattendue : ${sql}`);
+  }
+  pool.query = query;
+  pool.connect = async () => ({ query, release() {} });
+  const originalServiceUrl = process.env.PYTHON_SERVICE_URL;
+  process.env.PYTHON_SERVICE_URL = "http://service-biometrique.test";
+  globalThis.fetch = async (url, options) => {
+    if (!String(url).startsWith("http://service-biometrique.test/")) return originals.fetch(url, options);
+    aiCalls.push({ endpoint: new URL(url).pathname, payload: options?.body ? JSON.parse(options.body) : null });
+    if (moveAfterInference) people[0].division_id = "5";
+    if (String(url).endsWith("/verify")) return Response.json({ match: true, user_id: "1", confidence: 0.9 });
+    if (String(url).endsWith("/health")) return Response.json({ status: "ok" });
+    return Response.json({ success: true, embedding: [0.1] });
   };
 
-  const app = createApp();
-  let server;
-  let baseUrl;
-
-  await new Promise((resolve) => {
-    server = app.listen(0, "127.0.0.1", () => {
-      baseUrl = `http://127.0.0.1:${server.address().port}`;
-      resolve();
-    });
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.session = { userId: req.get("x-test-session") }; next(); });
+  app.use("/face", router);
+  app.use((_error, _req, res, _next) => res.status(500).json({ message: "Erreur interne." }));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  t.after(async () => {
+    pool.query = originals.query;
+    pool.connect = originals.connect;
+    globalThis.fetch = originals.fetch;
+    if (originalServiceUrl === undefined) delete process.env.PYTHON_SERVICE_URL;
+    else process.env.PYTHON_SERVICE_URL = originalServiceUrl;
+    await new Promise(resolve => server.close(resolve));
   });
-
-  t.after(() => {
-    pool.query = originalQuery;
-    server?.close();
+  const request = (path, method = "GET", body, session = true) => fetch(`http://127.0.0.1:${server.address().port}/face${path}`, {
+    method,
+    headers: { "Content-Type": "application/json", ...(session ? { "x-test-session": "10" } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
-
-  await t.test("GET /api/v1/face-recognition/health returns status ok", async () => {
-    const res = await fetch(`${baseUrl}/api/v1/face-recognition/health`);
-    assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.equal(body.status, "ok");
-    assert.equal(body.module, "face-recognition-orchestrator");
-    assert.ok(body.pythonService);
+  const enroll = (id, organisation_id) => request("/enroll", "POST", { personnel_id: id, image: "image-de-test", organisation_id });
+  await t.test("les opérations privées exigent une session", async () => {
+    assert.equal((await request("/enroll", "POST", {}, false)).status, 401);
+    assert.equal((await request("/check-in", "POST", {}, false)).status, 401);
+    assert.equal((await request("/personnel/1", "DELETE", undefined, false)).status, 401);
+    assert.equal(aiCalls.length, 0);
   });
-
-  await t.test("POST /api/v1/face-recognition/enroll requires user_id and image", async () => {
-    const res1 = await fetch(`${baseUrl}/api/v1/face-recognition/enroll`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    assert.equal(res1.status, 400);
-
-    const res2 = await fetch(`${baseUrl}/api/v1/face-recognition/enroll`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_id: 999999 }),
-    });
-    assert.equal(res2.status, 400);
+  await t.test("validation des champs et état du service", async () => {
+    assert.equal((await request("/enroll", "POST", { personnel_id: "1" })).status, 400);
+    assert.equal((await request("/enroll", "POST", {})).status, 400);
+    assert.equal((await request("/check-in", "POST", {})).status, 400);
+    assert.equal((await (await request("/health")).json()).pythonService.online, true);
   });
-
-  await t.test("POST /api/v1/face-recognition/check-in requires image", async () => {
-    const res = await fetch(`${baseUrl}/api/v1/face-recognition/check-in`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    assert.equal(res.status, 400);
+  await t.test("enrôlement autorisé uniquement pour un agent actif du périmètre", async () => {
+    actor.permissions.face_enroll = false;
+    assert.equal((await enroll("1")).status, 403);
+    actor.permissions.face_enroll = true;
+    assert.equal((await enroll("2")).status, 403);
+    assert.equal((await enroll("3", "8")).status, 404);
+    assert.equal((await enroll("4")).status, 400);
+    assert.equal(aiCalls.length, 0);
+    assert.equal((await enroll("1")).status, 200);
+    assert.equal(aiCalls[0].endpoint, "/enroll");
+    assert.equal(writes.at(-1), "COMMIT");
   });
-
-  await t.test("GET /api/v1/face-recognition/users returns an array of users", async () => {
-    const res = await fetch(`${baseUrl}/api/v1/face-recognition/users`);
-    assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.ok(Array.isArray(body.users));
-    assert.equal(body.users.length, 1);
+  await t.test("une réaffectation pendant l'inférence empêche l'enregistrement", async () => {
+    moveAfterInference = true;
+    assert.equal((await enroll("1")).status, 403);
+    assert.deepEqual(writes, ["BEGIN", "ROLLBACK"]);
   });
-
-  await t.test("GET /api/v1/face-recognition/attendances returns an array of attendances", async () => {
-    const res = await fetch(`${baseUrl}/api/v1/face-recognition/attendances`);
-    assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.ok(Array.isArray(body.attendances));
-    assert.equal(body.attendances.length, 1);
+  await t.test("statuts, suppression et historique sont limités au périmètre", async () => {
+    assert.deepEqual((await (await request("/users?organisation_id=8")).json()).users.map(p => p.id), ["1"]);
+    assert.deepEqual((await (await request("/attendances")).json()).attendances.map(p => p.id), ["1"]);
+    assert.equal((await request("/personnel/2", "DELETE")).status, 403);
+    assert.equal((await request("/personnel/1", "DELETE")).status, 200);
+    actor.managed_division_ids = [];
+    assert.equal((await request("/personnel")).status, 403);
+  });
+  await t.test("la permission de borne permet le pointage facial et limite les profils comparés", async () => {
+    actor.permissions = { kiosk: true };
+    const response = await request("/check-in", "POST", { image: "image-de-test" });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).type, "ARRIVAL");
+    assert.deepEqual(aiCalls[0].payload.known_faces.map(face => face.user_id), ["1"]);
+    assert.equal(writes.at(-1), "COMMIT");
+    actor.permissions = { face_enroll: true };
+    assert.equal((await request("/check-in", "POST", { image: "image-de-test" })).status, 403);
+  });
+  await t.test("le pointage et sa synthèse font partie de la même transaction", async () => {
+    failDailySummary = true;
+    assert.equal((await request("/check-in", "POST", { image: "image-de-test" })).status, 500);
+    assert.equal(writes.at(-1), "ROLLBACK");
   });
 });
-

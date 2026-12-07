@@ -32,12 +32,13 @@ export default function Dashboard() {
   }, [day]);
 
   const { data: serverPresences } = useQuery({
-    queryKey: ["presences", startDate, day],
+    queryKey: ["presences", user?.organisationId, user?.id, user?.managed_division_ids, startDate, day],
     queryFn: () => presencesApi.list(startDate, day),
+    enabled: hasPermission(user, "presences"),
     refetchInterval: 15_000,
   });
 
-  const attendanceSource = serverPresences?.attendance ?? db.attendance;
+  const canReadPresences = hasPermission(user, "presences");
 
   const activeAgentIds = useMemo(
     () => new Set(db.agents.filter((a) => a.isActive).map((a) => a.id)),
@@ -45,8 +46,8 @@ export default function Dashboard() {
   );
 
   const records = useMemo(
-    () => attendanceSource.filter((p) => p.date === day && activeAgentIds.has(p.agentId)),
-    [attendanceSource, day, activeAgentIds],
+    () => canReadPresences ? (serverPresences?.attendance ?? []).filter(p => p.date === day && activeAgentIds.has(p.agentId)) : [],
+    [canReadPresences, serverPresences?.attendance, day, activeAgentIds],
   );
 
   const total = activeAgentIds.size;

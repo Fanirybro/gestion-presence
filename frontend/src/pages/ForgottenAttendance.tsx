@@ -11,16 +11,10 @@ export default function ForgottenAttendance() {
       />
       <section className="forgotten-attendance data-section">
         <ShieldCheck size={36} aria-hidden="true" />
-        <h2>Une intervention du coordinateur est nécessaire</h2>
+        <h2>Régulariser un pointage oublié</h2>
         <p>
-          Votre compte secrétaire permet de scanner les badges et de consulter
-          les relevés. L’ajout ou la correction d’un horaire oublié est réservé
-          au coordinateur.
-        </p>
-        <p>
-          Transmettez-lui le nom de l’agent, la date, l’heure d’arrivée ou de
-          départ et le motif de l’oubli. Il pourra corriger le relevé et
-          enregistrer le motif dans le journal des modifications.
+          Ouvrez le relevé de l’agent à la date concernée. Sélectionnez l’action de
+          correction, renseignez l’heure d’arrivée ou de départ, puis indiquez le motif.
         </p>
         <Link className="button primary" to="/presences">
           <CalendarPlus size={20} aria-hidden="true" />

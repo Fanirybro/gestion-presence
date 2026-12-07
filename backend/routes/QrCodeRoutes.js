@@ -1,12 +1,12 @@
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
-import { requireAuth, requireOrganisation, requireRole } from "../middlewares/authMiddlewares.js";
+import { requireAuth, requireOrganisation, requirePermission } from "../middlewares/authMiddlewares.js";
 import { getBadge, createBadge, prepareBadges, scanBadge, getBadgeEvents } from "../controllers/QrCodeControllers.js";
 const router = Router();
 router.use(requireAuth, requireOrganisation);
-router.get("/events", getBadgeEvents);
-router.post("/scan", rateLimit({ windowMs: 60000, limit: 120, standardHeaders: "draft-8", legacyHeaders: false }), scanBadge);
-router.use(requireRole("SUPERADMIN"));
+router.get("/events", requirePermission("scan"), getBadgeEvents);
+router.post("/scan", requirePermission("scan"), rateLimit({ windowMs: 60000, limit: 120, standardHeaders: "draft-8", legacyHeaders: false }), scanBadge);
+router.use(requirePermission("agents_badges"));
 router.post("/prepare", prepareBadges);
 router.get("/personnel/:id", getBadge);
 router.post("/personnel/:id", createBadge);

@@ -1,3 +1,4 @@
+import { hasPermission } from "../types";
 import { flushSync } from "react-dom";
 import {
   BadgeFormatMenu,
@@ -13,7 +14,7 @@ import { fullName } from "../utils";
 import { generateQrCodeUrl } from "../utils/qrcode";
 
 export default function AgentBadges() {
-  const { db, notify } = useApp();
+  const { db, user, notify } = useApp();
   const [printFormat, setPrintFormat] = useState<BadgePrintFormat>("cr80");
   const [badges, setBadges] = useState<BadgeData[] | null>(null);
   const [preparing, setPreparing] = useState(true);
@@ -67,7 +68,7 @@ export default function AgentBadges() {
       );
     },
   });
-  const loadingBadges = preparing || (Boolean(badges) && isPending);
+  const loadingBadges = preparing || (Boolean(badges) && agents.length > 0 && isPending);
   const ready =
     Boolean(badges) &&
     agents.length > 0 &&
@@ -96,7 +97,7 @@ export default function AgentBadges() {
   };
   return (
     <>
-      <Back to="/agents" label="Personnel" />
+      {hasPermission(user, "agents") && <Back to="/agents" label="Personnel" />}
       <Heading
         title="Imprimer les badges"
         subtitle="Planche de badges à imprimer ou enregistrer en PDF"

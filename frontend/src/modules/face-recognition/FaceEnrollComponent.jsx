@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { Link } from "react-router-dom";
-import { useApp } from "../../app/context";
 import faceApi from "./faceApi";
 import {
   loadFaceDetectionModels,
@@ -52,8 +51,6 @@ export default function FaceEnrollComponent({
   onSuccess = null,
   onClose = null,
 } = {}) {
-  const { user, organisation } = useApp();
-  const currentOrgId = organisation?.id || user?.organisationId || null;
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -136,7 +133,7 @@ export default function FaceEnrollComponent({
   const loadPersonnel = useCallback(async () => {
     setIsLoading(true);
     try {
-      const list = await faceApi.getPersonnel(currentOrgId);
+      const list = await faceApi.getPersonnel();
       setPersonnelList(list);
       if (list.length > 0) {
         if (targetPersonnelId) {
@@ -155,7 +152,7 @@ export default function FaceEnrollComponent({
     } finally {
       setIsLoading(false);
     }
-  }, [selectedPersonnelId, currentOrgId, targetPersonnelId]);
+  }, [selectedPersonnelId, targetPersonnelId]);
 
   useEffect(() => {
     void startCamera();
@@ -270,7 +267,7 @@ export default function FaceEnrollComponent({
       const targetAgent = personnelList.find((p) => String(p.id) === String(selectedPersonnelId));
 
       try {
-        const response = await faceApi.enrollFace(selectedPersonnelId, photo, currentOrgId);
+        const response = await faceApi.enrollFace(selectedPersonnelId, photo);
         setEnrolledAgentInfo({
           name: targetAgent ? `${targetAgent.prenom} ${targetAgent.nom}` : "Agent",
           photo: photo,
@@ -311,7 +308,7 @@ export default function FaceEnrollComponent({
         setIsSubmitting(false);
       }
     },
-    [capturedPhoto, selectedPersonnelId, personnelList, currentOrgId, onSuccess, onClose, loadPersonnel]
+    [capturedPhoto, selectedPersonnelId, personnelList, onSuccess, onClose, loadPersonnel]
   );
 
   const handleEnrollSubmit = () => executeEnroll();
@@ -417,7 +414,7 @@ export default function FaceEnrollComponent({
       return;
     }
     try {
-      await faceApi.deleteFaceProfile(personnelId, currentOrgId);
+      await faceApi.deleteFaceProfile(personnelId);
       setAlert({
         type: "success",
         message: "Profil facial supprimé.",

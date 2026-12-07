@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Link } from "react-router-dom";
-import { useApp } from "../../app/context";
 import faceApi from "./faceApi";
 import {
   loadFaceDetectionModels,
@@ -45,7 +44,6 @@ const playBeep = (freq = 600, duration = 0.1) => {
 };
 
 export default function FaceCheckInPage() {
-  const { user, organisation } = useApp();
   const {
     isKiosk,
     showExitModal,
@@ -55,7 +53,6 @@ export default function FaceCheckInPage() {
     cancelExit,
     confirmExitWithPassword,
   } = useKioskMode();
-  const currentOrgId = organisation?.id || user?.organisationId || null;
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -132,7 +129,7 @@ export default function FaceCheckInPage() {
     }
 
     try {
-      const history = await faceApi.getRecentAttendances(20, currentOrgId);
+      const history = await faceApi.getRecentAttendances(20);
       setAttendances(history || []);
     } catch (err) {
       console.warn("Échec récupération historique pointages:", err);
@@ -209,10 +206,7 @@ export default function FaceCheckInPage() {
     const b64Image = canvas.toDataURL("image/jpeg", 0.9);
 
     try {
-      const res = await faceApi.recognizeAndCheckIn(b64Image, {
-        threshold: 0.55,
-        organisation_id: currentOrgId,
-      });
+      const res = await faceApi.recognizeAndCheckIn(b64Image);
 
       const isRejected = res.rejected === true;
       const isSuccess = (res.match === true || res.status === "MATCH_FOUND") && !isRejected;

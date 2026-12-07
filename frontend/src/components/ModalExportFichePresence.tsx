@@ -14,6 +14,7 @@ import {
   exporterFicheConsolideePaysage,
 } from "../services/exportFichePresencePdf";
 import { authorizedAbsences } from "../services/authorizedAbsences";
+import { hasPermission, isSuperAdmin } from "../types";
 import { presencesApi } from "../services/presences";
 
 interface ModalExportFichePresenceProps {
@@ -29,13 +30,13 @@ export function ModalExportFichePresence({
 }: ModalExportFichePresenceProps) {
   const { db, user, organisation, notify } = useApp();
 
-  const isCoordinator = user?.role === "COORDINATOR";
+  const isCoordinator = isSuperAdmin(user?.role);
   const managedDivisions = Array.isArray(user?.managed_division_ids)
     ? user.managed_division_ids.map(String)
     : [];
 
   // Divisions accessibles à l'utilisateur
-  const accessibleDepartments = (isCoordinator || managedDivisions.length === 0)
+  const accessibleDepartments = isCoordinator
     ? db.departments
     : db.departments.filter((d) => managedDivisions.includes(String(d.id)));
 
@@ -58,8 +59,8 @@ export function ModalExportFichePresence({
     try {
       // 1. Récupérer les pointages et absences autorisées pour la date choisie
       const [presencesRes, absencesList] = await Promise.all([
-        presencesApi.list(date, date).catch(() => ({ attendance: [] })),
-        authorizedAbsences.list().catch(() => []),
+        presencesApi.report(date, date),
+        hasPermission(user, "leaves") ? authorizedAbsences.list() : Promise.resolve([]),
       ]);
 
       const attendances = presencesRes.attendance || [];
@@ -94,7 +95,7 @@ export function ModalExportFichePresence({
         let targetAgents = db.agents.filter((a) => a.isActive);
         const divNom = "Toutes les divisions";
 
-        if (!isCoordinator && managedDivisions.length > 0) {
+        if (!isCoordinator) {
           // Si responsable de division avec périmètre restreint
           targetAgents = targetAgents.filter((a) =>
             managedDivisions.includes(String(a.departmentId)),
@@ -156,7 +157,7 @@ export function ModalExportFichePresence({
             onChange={(e) => setSelectedDivisionId(e.target.value)}
             disabled={loading}
           >
-            {(isCoordinator || managedDivisions.length === 0) && (
+            {isCoordinator && (
               <option value="">Toutes les divisions</option>
             )}
             {accessibleDepartments.map((d) => (

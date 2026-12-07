@@ -35,6 +35,7 @@ export function Agents() {
   const [deleting, setDeleting] = useState(false);
 
   const canManage = hasPermission(user, "agents_manage");
+  const canEnroll = hasPermission(user, "face_enroll");
 
   const handleDeleteAgent = async () => {
     if (!agentToDelete || deleting) return;
@@ -153,13 +154,15 @@ export function Agents() {
         title="Personnel"
         subtitle={`${db.agents.length} agent${db.agents.length > 1 ? "s" : ""}`}
       >
-        <Link className="button" to="/agents/badges">
-          Imprimer les badges
-        </Link>
-        <Link className="button primary" to="/agents/new">
-          <Plus size={16} />
-          Nouvel agent
-        </Link>
+        {hasPermission(user, "agents_badges") && (
+          <Link className="button" to="/agents/badges">Imprimer les badges</Link>
+        )}
+        {canManage && (
+          <Link className="button primary" to="/agents/new">
+            <Plus size={16} />
+            Nouvel agent
+          </Link>
+        )}
       </Heading>
 
       <section aria-label="Filtres du personnel" className="unified-filter-bar">
@@ -404,12 +407,12 @@ export function Agents() {
                       icon: <Eye size={14} />,
                       onClick: () => setSelectedAgent(a),
                     },
-                    {
+                    canManage && {
                       label: "Modifier l'agent",
                       icon: <Pencil size={14} />,
                       onClick: () => navigate(`/agents/${a.id}/edit`),
                     },
-                    {
+                    canEnroll && {
                       label: a.isEnrolled ? "Ré-enrôler le visage" : "Enrôler le visage",
                       icon: <Camera size={14} />,
                       onClick: () => setEnrollAgent(a),
@@ -436,16 +439,16 @@ export function Agents() {
             }
             ageValeur={age(selectedAgent.birthDate)}
             onClose={() => setSelectedAgent(null)}
-            onEnroll={(agent) => {
+            onEnroll={canEnroll ? (agent) => {
               setSelectedAgent(null);
               setEnrollAgent(agent);
-            }}
+            } : undefined}
           />
         )}
       </AnimatePresence>
 
       <AnimatePresence>
-        {enrollAgent && (
+        {canEnroll && enrollAgent && (
           <ModalEnrollAgent
             agent={enrollAgent}
             onClose={() => setEnrollAgent(null)}

@@ -1,6 +1,7 @@
 import { insertBadge } from "../utils/createBadge.js";
 import pool from "../config/database.js";
-import { loadAccount } from "../utils/account.js";
+import { applyDivisionFilter, assertOperationalScope, assertPersonnelDivisionAccess } from "../utils/divisionAccess.js";
+import { hasEffectivePermission, loadAccount } from "../utils/account.js";
 import { badgeToken, hashBadgeToken } from "../utils/badgeToken.js";
 
 function fail(status, message) { throw Object.assign(new Error(message), { status }); }
@@ -9,18 +10,21 @@ function body(req, keys) {
   if (!req.body || typeof req.body !== "object" || Array.isArray(req.body) || Object.keys(req.body).some(k => !keys.includes(k))) fail(400, "Requête invalide.");
   return req.body;
 }
-function controller(action, { write = false, coordinator = true } = {}) {
+function controller(action, { write = false, permission = "agents_badges" } = {}) {
   return async (req, res, next) => {
     let client, transaction = false;
     try {
       if (req.params.id && !validId(req.params.id)) fail(400, "Identifiant invalide.");
       client = await pool.connect();
+      req.actor = req.user;
       if (write) {
         await client.query("BEGIN"); transaction = true;
         await client.query("SELECT id FROM organisations WHERE id = $1 FOR UPDATE", [req.user.organisation_id]);
         const actor = await loadAccount(client, { id: String(req.session.userId), organisationId: req.user.organisation_id });
-        if (!actor?.actif || !actor.organisation_id || (coordinator && actor.role !== "SUPERADMIN" && actor.role !== "COORDINATOR")) fail(403, "Accès non autorisé.");
+        if (!actor?.actif || String(actor.organisation_id) !== String(req.user.organisation_id) || !hasEffectivePermission(actor, permission)) fail(403, "Accès non autorisé.");
+        req.actor = actor;
       }
+      assertOperationalScope(req.actor);
       const result = await action(req, client);
       if (transaction) { await client.query("COMMIT"); transaction = false; }
       res.json(result);
@@ -31,9 +35,10 @@ function controller(action, { write = false, coordinator = true } = {}) {
     } finally { client?.release(); }
   };
 }
-async function personnel(client, org, id) {
-  const { rows } = await client.query("SELECT id, nom, prenom, actif FROM personnel WHERE organisation_id = $1 AND id = $2", [org, id]);
+async function personnel(client, org, id, actor) {
+  const { rows } = await client.query("SELECT id, nom, prenom, actif, division_id FROM personnel WHERE organisation_id = $1 AND id = $2", [org, id]);
   if (!rows[0]) fail(404, "Agent introuvable.");
+  assertPersonnelDivisionAccess(actor, rows[0]);
   return rows[0];
 }
 async function activeBadge(client, org, id) {
@@ -46,7 +51,7 @@ function publicBadge(row) {
 }
 async function issue(client, req, id, regenerate = false) {
   const org = req.user.organisation_id;
-  const person = await personnel(client, org, id);
+  const person = await personnel(client, org, id, req.actor);
   if (!person.actif) fail(409, "Réactivez cet agent avant de générer son badge.");
   const existing = await activeBadge(client, org, id);
   if (existing && !regenerate) {
@@ -60,7 +65,7 @@ async function issue(client, req, id, regenerate = false) {
   return insertBadge(client, org, id, req.session.userId);
 }
 export const getBadge = controller(async (req, client) => {
-  const person = await personnel(client, req.user.organisation_id, req.params.id);
+  const person = await personnel(client, req.user.organisation_id, req.params.id, req.actor);
   return { badge: person.actif ? publicBadge(await activeBadge(client, req.user.organisation_id, req.params.id)) : null };
 });
 export const createBadge = controller(async (req, client) => {
@@ -70,7 +75,9 @@ export const createBadge = controller(async (req, client) => {
 }, { write: true });
 export const prepareBadges = controller(async (req, client) => {
   body(req, []);
-  const { rows } = await client.query("SELECT id FROM personnel WHERE organisation_id = $1 AND actif = true ORDER BY nom, prenom, id", [req.user.organisation_id]);
+  const params = [req.user.organisation_id];
+  const scope = applyDivisionFilter(req.actor, params);
+  const { rows } = await client.query(`SELECT p.id FROM personnel p WHERE p.organisation_id = $1 AND p.actif = true${scope} ORDER BY p.nom, p.prenom, p.id`, params);
   const badges = [];
   for (const row of rows) badges.push(await issue(client, req, String(row.id)));
   return { badges };
@@ -78,30 +85,29 @@ export const prepareBadges = controller(async (req, client) => {
 
 export const getBadgeEvents = controller(async (req, client) => {
   const org = req.user.organisation_id;
-  const attendance = await client.query(`SELECT p.id, p.personnel_id AS "agentId", to_char(p.date_presence, 'YYYY-MM-DD') AS date,
-    coalesce(to_char(p.arrivee_at AT TIME ZONE o.fuseau_horaire, 'HH24:MI'), '') AS "arrivalAt",
-    coalesce(to_char(p.depart_at AT TIME ZONE o.fuseau_horaire, 'HH24:MI'), '') AS "departureAt",
-    p.statut AS status, p.retard_minutes AS "lateMinutes", p.source, p.remarque AS note
-    FROM presences_journalieres p JOIN organisations o ON o.id = p.organisation_id WHERE p.organisation_id = $1 ORDER BY p.date_presence DESC, p.id`, [org]);
+  const params = [org];
+  const scope = applyDivisionFilter(req.actor, params, { column: "agent.division_id" });
   const scans = await client.query(`SELECT pt.id, pt.personnel_id AS "agentId", pt.type, pt.horodatage AS at,
-      coalesce(p.nom, '') AS "lastName", coalesce(p.prenom, '') AS "firstName",
-      coalesce(p.poste, '') AS "position", coalesce(d.nom, '') AS "divisionName"
+      coalesce(agent.nom, '') AS "lastName", coalesce(agent.prenom, '') AS "firstName",
+      coalesce(agent.poste, '') AS "position", coalesce(d.nom, '') AS "divisionName"
     FROM pointages pt
-    LEFT JOIN personnel p ON p.id = pt.personnel_id
-    LEFT JOIN divisions d ON d.id = p.division_id
-    WHERE pt.organisation_id = $1 AND pt.source = 'QR_SCAN'
-    ORDER BY pt.horodatage DESC, pt.id DESC LIMIT 100`, [org]);
-  return { attendance: attendance.rows, scans: scans.rows };
-}, { coordinator: false });
+    JOIN personnel agent ON agent.id = pt.personnel_id AND agent.organisation_id = pt.organisation_id
+    LEFT JOIN divisions d ON d.id = agent.division_id AND d.organisation_id = agent.organisation_id
+    WHERE pt.organisation_id = $1 AND pt.source = 'QR_SCAN'${scope}
+    ORDER BY pt.horodatage DESC, pt.id DESC LIMIT 100`, params);
+  return { scans: scans.rows };
+}, { permission: "scan" });
 
 export const scanBadge = controller(async (req, client) => {
   const input = body(req, ["token", "cle_idempotence"]);
   if (typeof input.token !== "string" || !/^presence:v1:[1-9]\d{0,18}:[a-f0-9]{64}$/.test(input.token)
     || typeof input.cle_idempotence !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.cle_idempotence)) fail(400, "Code QR ou identifiant de requête invalide.");
   const org = req.user.organisation_id;
+  const params = [org, hashBadgeToken(input.token)];
+  const scope = applyDivisionFilter(req.actor, params);
   const { rows } = await client.query(`SELECT b.id, b.personnel_id, p.nom, p.prenom FROM badges b
     JOIN personnel p ON p.id = b.personnel_id AND p.organisation_id = b.organisation_id
-    WHERE b.organisation_id = $1 AND b.token_hash = $2 AND b.revoked_at IS NULL AND p.actif = true`, [org, hashBadgeToken(input.token)]);
+    WHERE b.organisation_id = $1 AND b.token_hash = $2 AND b.revoked_at IS NULL AND p.actif = true${scope}`, params);
   const badge = rows[0];
   if (!badge) fail(404, "QR inconnu, révoqué ou agent inactif dans cette organisation.");
   const duplicate = await client.query("SELECT type, personnel_id FROM pointages WHERE organisation_id = $1 AND cle_idempotence = $2", [org, input.cle_idempotence]);
@@ -183,4 +189,4 @@ export const scanBadge = controller(async (req, client) => {
   await client.query(`INSERT INTO pointages (organisation_id, personnel_id, badge_id, type, horodatage, source, saisi_par, cle_idempotence)
     VALUES ($1, $2, $3, $4, $5, 'QR_SCAN', $6, $7)`, [org, badge.personnel_id, badge.id, type, clock.now, req.session.userId, input.cle_idempotence]);
   return { type, message: `${type === "ARRIVAL" ? "Arrivée" : "Départ"} (${currentSlot.toLowerCase()}) de ${badge.prenom} ${badge.nom} enregistré à ${clock.time}.` };
-}, { write: true, coordinator: false });
+}, { write: true, permission: "scan" });

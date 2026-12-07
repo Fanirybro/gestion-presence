@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Modal } from "./ui";
 import {
-  DEFAULT_SECRETARY_PERMISSIONS,
   isSuperAdmin,
   type User,
   type UserPermissions,
@@ -23,6 +22,7 @@ import {
 
 interface Props {
   targetUser: User;
+  rolePermissions?: UserPermissions;
   close: () => void;
   onSave: (userId: string, permissions: UserPermissions) => Promise<void>;
 }
@@ -42,6 +42,12 @@ interface PermGroupConfig {
 }
 
 const PERMISSION_GROUPS: PermGroupConfig[] = [
+  {
+    id: "dashboard",
+    title: "Tableau de bord",
+    icon: CalendarCheck,
+    items: [{ key: "dashboard", title: "Tableau de bord", description: "Afficher les indicateurs du tableau de bord" }],
+  },
   {
     id: "pointage",
     title: "Pointage & Bornes Kiosk",
@@ -141,30 +147,15 @@ const PERMISSION_GROUPS: PermGroupConfig[] = [
         description: "Gérer l'organigramme et les divisions",
       },
       {
-        key: "schedules",
-        title: "Horaires de travail",
-        description: "Configurer les plages horaires et tolérances de retard",
-      },
-      {
         key: "face_enroll",
         title: "Enrôlement Facial",
         description: "Enregistrer les photos et visages des employés",
-      },
-      {
-        key: "users",
-        title: "Gestion des Utilisateurs",
-        description: "Créer des comptes et administrer les accès utilisateurs",
-      },
-      {
-        key: "settings",
-        title: "Paramètres de l'Organisation",
-        description: "Modifier les modes de pointage autorisés et options système",
       },
     ],
   },
 ];
 
-export default function UserPermissionsModal({ targetUser, close, onSave }: Props) {
+export default function UserPermissionsModal({ targetUser, rolePermissions, close, onSave }: Props) {
   const isSuperadmin = isSuperAdmin(targetUser.role);
 
   const [perms, setPerms] = useState<UserPermissions>(() => {
@@ -177,7 +168,7 @@ export default function UserPermissionsModal({ targetUser, close, onSave }: Prop
       });
       return all;
     }
-    return { ...DEFAULT_SECRETARY_PERMISSIONS, ...(targetUser.permissions || {}) };
+    return { ...targetUser.permissions };
   });
 
   // Accordion state: by default, first group is open, others collapsed for clean view
@@ -206,22 +197,11 @@ export default function UserPermissionsModal({ targetUser, close, onSave }: Prop
     setOpenGroups(update);
   };
 
-  const togglePerm = (key: keyof UserPermissions) => {
-    if (isSuperadmin) return;
-    setPerms((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      // Cascade turn off sub-items if parent module is turned off
-      if (key === "presences" && !next.presences) {
-        next.presences_justify = false;
-        next.presences_add = false;
-      }
-      if (key === "reports" && !next.reports) {
-        next.reports_print = false;
-      }
-      if (key === "agents" && !next.agents) {
-        next.agents_manage = false;
-        next.agents_badges = false;
-      }
+  const setOverride = (key: string, value: string) => {
+    setPerms((previous) => {
+      const next = { ...previous };
+      if (value === "") delete next[key];
+      else next[key] = value === "true";
       return next;
     });
   };
@@ -237,9 +217,7 @@ export default function UserPermissionsModal({ targetUser, close, onSave }: Prop
   };
 
   const handleDeactivateAll = () => {
-    const none: UserPermissions = {
-      dashboard: true,
-    };
+    const none: UserPermissions = {};
     PERMISSION_GROUPS.forEach((g) => {
       g.items.forEach((item) => {
         none[item.key] = false;
@@ -249,7 +227,7 @@ export default function UserPermissionsModal({ targetUser, close, onSave }: Prop
   };
 
   const handleResetDefaults = () => {
-    setPerms({ ...DEFAULT_SECRETARY_PERMISSIONS });
+    setPerms({});
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -326,10 +304,10 @@ export default function UserPermissionsModal({ targetUser, close, onSave }: Prop
                 type="button"
                 className="button compact"
                 onClick={handleResetDefaults}
-                title="Rétablir les autorisations standard"
+                title="Hériter de toutes les permissions du rôle"
               >
                 <RotateCcw size={14} />
-                <span>Défaut</span>
+                <span>Hériter du rôle</span>
               </button>
             </div>
 
@@ -351,7 +329,7 @@ export default function UserPermissionsModal({ targetUser, close, onSave }: Prop
           {PERMISSION_GROUPS.map((group) => {
             const isOpen = Boolean(openGroups[group.id]);
             const Icon = group.icon;
-            const activeCount = group.items.filter((item) => perms[item.key]).length;
+            const activeCount = group.items.filter((item) => (perms[item.key] ?? rolePermissions?.[item.key]) === true).length;
             const totalCount = group.items.length;
 
             return (
@@ -383,7 +361,6 @@ export default function UserPermissionsModal({ targetUser, close, onSave }: Prop
                 {isOpen && (
                   <div className="perm-accordion-content">
                     {group.items.map((item) => {
-                      const active = Boolean(perms[item.key]);
                       return (
                         <div
                           key={item.key}
@@ -393,23 +370,18 @@ export default function UserPermissionsModal({ targetUser, close, onSave }: Prop
                             <span className="perm-item-title">{item.title}</span>
                             <span className="perm-item-desc">{item.description}</span>
                           </div>
-                          <label
-                            className="switch-control"
-                            title={active ? "Désactiver" : "Activer"}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={active}
-                              disabled={isSuperadmin || saving}
-                              onChange={() => togglePerm(item.key)}
-                            />
-                            <span className="switch-track">
-                              <span className="switch-thumb" />
-                            </span>
-                            <span className={`switch-state-text ${active ? "active" : ""}`}>
-                              {active ? "Actif" : "Inactif"}
-                            </span>
-                          </label>
+                          {isSuperadmin ? <span>Actif</span> : (
+                            <select
+                              aria-label={item.title}
+                              value={perms[item.key] === undefined ? "" : String(perms[item.key])}
+                              disabled={saving}
+                              onChange={(event) => setOverride(String(item.key), event.target.value)}
+                            >
+                              <option value="">Rôle ({rolePermissions?.[item.key] === true ? "actif" : "inactif"})</option>
+                              <option value="true">Autoriser</option>
+                              <option value="false">Refuser</option>
+                            </select>
+                          )}
                         </div>
                       );
                     })}

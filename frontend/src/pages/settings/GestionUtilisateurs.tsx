@@ -87,11 +87,7 @@ export function GestionUtilisateurs() {
   }, []);
 
   const enregistrerPermissionsUtilisateur = async (userId: string, newPerms: UserPermissions) => {
-    try {
-      await usersService.updatePermissions(userId, newPerms);
-    } catch (err) {
-      console.warn("Échec sauvegarde permissions serveur :", err);
-    }
+    await usersService.updatePermissions(userId, newPerms);
     update((d) => {
       const u = d.users.find((x) => x.id === userId);
       if (u) {
@@ -344,6 +340,7 @@ export function GestionUtilisateurs() {
             key="permissions-modal"
             targetUser={utilisateurModificationPerms}
             close={() => setUtilisateurModificationPerms(null)}
+            rolePermissions={roles.find((role) => role.code === utilisateurModificationPerms.role)?.permissions}
             onSave={enregistrerPermissionsUtilisateur}
           />
         )}

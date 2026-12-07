@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { requireAuth, requireOrganisation, requirePermission } from "../middlewares/authMiddlewares.js";
-import { listPresences, getPresence, correctPresence, justifyAbsence } from "../controllers/presenceControllers.js";
+import { listPresences, listReportPresences, getPresence, correctPresence, justifyAbsence } from "../controllers/presenceControllers.js";
 const router = Router();
 router.use(requireAuth, requireOrganisation);
-router.get("/", listPresences);
-router.get("/:id", getPresence);
-router.patch("/:id", requirePermission("presences_add", "presences"), correctPresence);
-router.post("/:id/justify", requirePermission("presences_justify", "presences"), justifyAbsence);
+router.get("/", requirePermission("presences"), listPresences);
+router.get("/rapport", requirePermission("reports"), listReportPresences);
+router.get("/:id", requirePermission("presences"), getPresence);
+router.patch("/:id", requirePermission("presences_add"), correctPresence);
+router.post("/:id/justify", requirePermission("presences_justify"), justifyAbsence);
 export default router;

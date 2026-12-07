@@ -1,0 +1,111 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function prepare(page: Page, permissions: Record<string, boolean>, divisions = ["4"], role = "ADMIN") {
+  const user = {
+    id: "1", organisation_id: "7", nom: "Responsable", prenom: "Alice", email: "alice@example.com",
+    role, actif: true, permissions, managed_division_ids: divisions,
+  };
+  const organisation = { id: "7", nom: "Équipe", fuseau_horaire: "Indian/Antananarivo", pointage_qr: true, pointage_facial: true };
+  const agent = {
+    id: "2", nom: "Rakoto", prenom: "Jean", division_id: "4", division_nom: "Administration",
+    poste: "Assistant", actif: true, date_naissance: "1990-01-01", created_at: "2026-10-08T08:00:00Z",
+  };
+  const paths: string[] = [];
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    paths.push(path);
+    let json: unknown;
+    switch (path) {
+      case "/api/auth/me": json = { user }; break;
+      case "/api/organisations/me": json = { organisation }; break;
+      case "/api/parametres": json = { organisation, horaires: [] }; break;
+      case "/api/divisions": json = { divisions: divisions.map(id => ({ id, nom: "Administration", actif: true })) }; break;
+      case "/api/personnels": json = { personnel: [agent] }; break;
+      case "/api/personnels/annuaire": json = { personnel: [{ id: agent.id, nom: agent.nom, prenom: agent.prenom, division_id: "4", actif: true, poste: agent.poste }] }; break;
+      case "/api/badges/prepare":
+        json = { badges: [{ id: "3", personnel_id: agent.id, token: `presence:v1:3:${"a".repeat(64)}` }] };
+        break;
+      default: await route.fulfill({ status: 404 }); return;
+    }
+    await route.fulfill({ json });
+  });
+  return paths;
+}
+
+test("le personnel en lecture seule masque la gestion, les badges et l’enrôlement", async ({ page }) => {
+  const paths = await prepare(page, { agents: true });
+  await page.goto("/agents");
+  await expect(page.getByRole("heading", { name: "Personnel", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Nouvel agent", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Imprimer les badges" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Actions pour Rakoto Jean" }).click();
+  await expect(page.getByText("Fiche détaillée")).toBeVisible();
+  await expect(page.getByText("Modifier l'agent")).toHaveCount(0);
+  await expect(page.getByText("Enrôler le visage")).toHaveCount(0);
+  await page.getByText("Fiche détaillée").click();
+  await expect(page.getByText("Générer le Badge")).toHaveCount(0);
+  expect(paths.some(path => path.startsWith("/api/badges"))).toBe(false);
+  await page.goto("/agents/new");
+  await expect(page.getByRole("heading", { name: "Accès restreint" })).toBeVisible();
+});
+
+test("un responsable autorisé prépare et imprime les badges dans les deux formats", async ({ page }) => {
+  const paths = await prepare(page, { agents_badges: true });
+  await page.addInitScript(() => {
+    window.print = () => {
+      const format = document.querySelector("[aria-label='Planche de badges']")?.getAttribute("data-badge-format") ?? "";
+      document.body.dataset.printedFormat = format;
+    };
+  });
+  await page.goto("/agents/badges");
+  await expect(page.getByRole("heading", { name: "Imprimer les badges" })).toBeVisible();
+  await expect(page.getByLabel("Planche de badges").locator("img").first()).toBeVisible();
+  expect(paths).toContain("/api/personnels/annuaire");
+  expect(paths).not.toContain("/api/personnels");
+  expect(paths.filter(path => path === "/api/badges/prepare")).toHaveLength(1);
+  for (const [label, format] of [[/86.*54 mm/, "cr80"], [/A6.*105.*148 mm/, "a6"]] as const) {
+    await page.getByText("Imprimer les 1 badges", { exact: true }).click();
+    await page.getByRole("button", { name: label }).click();
+    await expect(page.locator("body")).toHaveAttribute("data-printed-format", format);
+  }
+});
+
+test("un compte sans division ne charge aucune fiche de personnel", async ({ page }) => {
+  const paths = await prepare(page, { agents: true, agents_badges: true }, []);
+  await page.goto("/agents");
+  await expect(page.getByRole("heading", { name: "Accès restreint" })).toBeVisible();
+  expect(paths).not.toContain("/api/personnels");
+  expect(paths).not.toContain("/api/personnels/annuaire");
+});
+
+
+test("les dérogations individuelles conservent l’héritage des autres droits", async ({ page }) => {
+  await prepare(page, {}, [], "COORDINATOR");
+  let overrides = { agents_badges: false } as Record<string, boolean>;
+  await page.route("**/api/roles", route => route.fulfill({ json: {
+    roles: [{ id: "6", code: "ADMIN", nom: "Responsable", permissions: { agents: true, agents_manage: false, agents_badges: true } }],
+  } }));
+  await page.route("**/api/users", route => route.fulfill({ json: {
+    users: [{ id: "2", nom: "Rakoto", prenom: "Jean", email: "jean@example.com", role: "ADMIN", actif: true, permissions: overrides }],
+  } }));
+  await page.route("**/api/users/2/permissions", route => {
+    overrides = route.request().postDataJSON().permissions;
+    return route.fulfill({ json: { success: true } });
+  });
+  await page.goto("/users");
+  await page.getByRole("button", { name: /Actions pour Jean Rakoto/ }).click();
+  await page.getByText("Privilèges d'accès", { exact: true }).click();
+  await page.getByRole("button", { name: /Ressources Humaines & Personnel/ }).click();
+  const inherited = page.getByLabel("Répertoire du Personnel");
+  const manage = page.getByLabel("Gestion des Employés");
+  const badges = page.getByLabel("Badges & QR Codes");
+  await expect(inherited).toHaveValue("");
+  await expect(inherited.locator("option:checked")).toHaveText("Rôle (actif)");
+  await expect(manage.locator("option:checked")).toHaveText("Rôle (inactif)");
+  await expect(badges).toHaveValue("false");
+  await manage.selectOption("true");
+  await badges.selectOption("");
+  await page.getByRole("button", { name: "Enregistrer les autorisations" }).click();
+  await expect(page.getByText("Autorisations d'accès enregistrées avec succès.")).toBeVisible();
+  expect(overrides).toEqual({ agents_manage: true });
+});

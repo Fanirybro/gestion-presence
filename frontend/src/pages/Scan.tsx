@@ -19,7 +19,7 @@ import type { Agent } from "../types";
 import { today } from "../utils";
 import { useKioskMode, KioskSwitch, KioskExitModal, KioskClock } from "../components/kiosk";
 export default function ScanPage() {
-  const { db, user, update } = useApp();
+  const { db, user } = useApp();
   const {
     isKiosk,
     showExitModal,
@@ -30,31 +30,9 @@ export default function ScanPage() {
     confirmExitWithPassword,
   } = useKioskMode();
   const events = useQuery({
-    queryKey: ["badge-events", user?.organisationId, user?.id],
+    queryKey: ["badge-events", user?.organisationId, user?.id, user?.managed_division_ids],
     queryFn: badgesApi.events,
   });
-  const updateRef = useRef(update);
-  useEffect(() => {
-    updateRef.current = update;
-  }, [update]);
-  useEffect(() => {
-    if (events.data)
-      updateRef.current((data) => {
-        const remote = events.data.attendance;
-        data.attendance = [
-          ...remote,
-          ...data.attendance.filter(
-            (local) =>
-              !remote.some(
-                (row) =>
-                  row.id === local.id ||
-                  (row.agentId === local.agentId && row.date === local.date),
-              ),
-          ),
-        ];
-        data.scans = events.data.scans;
-      });
-  }, [events.data]);
   const scans = events.data?.scans ?? [];
   const retry = useRef<{ token: string; key: string } | null>(null);
   const [running, setRunning] = useState(false);

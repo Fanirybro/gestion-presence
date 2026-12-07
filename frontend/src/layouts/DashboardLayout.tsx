@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../app/context";
 import { initials } from "../utils";
-import { hasPermission, isSuperAdmin } from "../types";
+import { hasOperationalScope, hasPermission, isSuperAdmin } from "../types";
 
 export default function DashboardLayout() {
   const { db, user, organisation, logout } = useApp();
@@ -102,12 +102,17 @@ export default function DashboardLayout() {
     ...(qrEnabled ? [{ path: "/scan", name: "Pointage QR", icon: ScanLine, permission: "scan" }] : []),
     ...(facialEnabled ? [{ path: "/kiosk", name: "Pointage Facial", icon: Camera, permission: "kiosk" }] : []),
     { path: "/agents", name: "Personnel", icon: Users, permission: "agents" },
+    ...(!hasPermission(user, "agents") ? [
+      { path: "/agents/new", name: "Nouvel agent", icon: Users, permission: "agents_manage" },
+      { path: "/agents/badges", name: "Badges du personnel", icon: QrCode, permission: "agents_badges" },
+    ] : []),
+    { path: "/admin/face-setup", name: "Enrôlement facial", icon: Camera, permission: "face_enroll" },
     { path: "/departments", name: "Divisions", icon: Layers, permission: "departments" },
     { path: "/presences", name: "Présences", icon: CalendarCheck, permission: "presences" },
     { path: "/reports", name: "Rapports", icon: Files, permission: "reports" },
     { path: "/conges-permissions", name: "Congés & Permissions", icon: CalendarDays, permission: "leaves" },
     { path: "/settings", name: "Paramètres", icon: Settings, permission: "settings" },
-  ].filter((item) => !item.permission || hasPermission(user, item.permission));
+  ].filter((item) => hasOperationalScope(user) && hasPermission(user, item.permission));
 
   const orgNom = organisation?.nom || "presence+";
   const nameLen = orgNom.length;

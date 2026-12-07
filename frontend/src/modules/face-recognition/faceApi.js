@@ -24,61 +24,54 @@ export const faceApi = {
   },
 
   // 
-  async enrollFace(personnelId, imageBase64, organisationId = null) {
+  async enrollFace(personnelId, imageBase64) {
     const res = await client.post("/enroll", {
       personnel_id: personnelId,
-      user_id: personnelId,
       image: imageBase64,
-      organisation_id: organisationId || undefined,
     });
     return res.data;
   },
 
   // 
-  async checkIn(imageBase64, options = {}) {
+  async checkIn(imageBase64) {
     const res = await client.post("/check-in", {
       image: imageBase64,
-      threshold: options.threshold || 0.55,
-      organisation_id: options.organisation_id || options.organisationId || undefined,
     });
     return res.data;
   },
 
   // 
-  async getPersonnel(organisationId = null) {
-    const params = organisationId ? `?organisation_id=${organisationId}` : "";
-    const res = await client.get(`/personnel${params}`);
+  async getPersonnel() {
+    const res = await client.get(`/personnel`);
     return res.data.personnel || res.data.users || [];
   },
 
   // 
-  async getUsers(organisationId = null) {
-    return this.getPersonnel(organisationId);
+  async getUsers() {
+    return this.getPersonnel();
   },
 
   // 
-  async deleteFaceProfile(personnelId, organisationId = null) {
-    const params = organisationId ? `?organisation_id=${organisationId}` : "";
-    const res = await client.delete(`/personnel/${personnelId}${params}`);
+  async deleteFaceProfile(personnelId) {
+    const res = await client.delete(`/personnel/${personnelId}`);
     return res.data;
   },
 
   // 
-  async recognizeAndCheckIn(imageBase64, options = {}) {
-    return this.checkIn(imageBase64, options);
+  async recognizeAndCheckIn(imageBase64) {
+    return this.checkIn(imageBase64);
   },
 
   // 
-  async getAttendances(limit = 20, organisationId = null) {
+  async getAttendances(limit = 20) {
     const searchParams = new URLSearchParams({ limit: String(limit) });
-    if (organisationId) searchParams.append("organisation_id", organisationId);
     const res = await client.get(`/attendances?${searchParams.toString()}`);
     return res.data.attendances || [];
   },
 
   // 
-  async getRecentAttendances(limit = 20, organisationId = null) {
-    return this.getAttendances(limit, organisationId);
+  async getRecentAttendances(limit = 20) {
+    return this.getAttendances(limit);
   },
 };
 

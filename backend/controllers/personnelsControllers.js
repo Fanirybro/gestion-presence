@@ -1,6 +1,7 @@
+import { applyDivisionFilter, assertDivisionAccess, assertOperationalScope, assertPersonnelDivisionAccess, isGlobalDivisionRole } from "../utils/divisionAccess.js";
 import { insertBadge } from "../utils/createBadge.js";
 import pool from "../config/database.js";
-import { loadAccount } from "../utils/account.js";
+import { hasEffectivePermission, loadAccount } from "../utils/account.js";
 
 const columns = `p.id, p.organisation_id, p.division_id, p.division_id AS departement_id, p.utilisateur_id,
   p.nom, p.prenom, to_char(p.date_naissance, 'YYYY-MM-DD') AS date_naissance,
@@ -33,29 +34,27 @@ function date(value, label, optional = false) {
     || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) fail(400, `${label} invalide.`);
   return value;
 }
-const isSuperAdminRole = (role) => role === "SUPERADMIN" || role === "COORDINATOR";
 
-function controller(action, { write = false, byId = false } = {}) {
+function controller(action, { write = false, byId = false, permission, global = false, scope = false } = {}) {
   return async (req, res, next) => {
     let client;
     let transaction = false;
     try {
       if (byId && !id(req.params.id)) fail(400, "Identifiant invalide.");
       client = await pool.connect();
-      const actor = await loadAccount(client, { id: String(req.session.userId), organisationId: req.user.organisation_id });
-      if (!actor?.actif || !actor.organisation_id) fail(401, "Compte indisponible.");
-      const managedDivs = Array.isArray(actor.managed_division_ids) ? actor.managed_division_ids.map(String) : [];
-      const accessibleDivisions = isSuperAdminRole(actor.role) ? null : managedDivs;
-      req.actor = actor;
-      req.accessibleDivisions = accessibleDivisions;
-
       if (write) {
         await client.query("BEGIN"); transaction = true;
         await client.query("SELECT id FROM organisations WHERE id = $1 FOR UPDATE", [req.user.organisation_id]);
-        if (!isSuperAdminRole(actor.role) && (!managedDivs || managedDivs.length === 0)) {
-          fail(403, "Accès réservé au coordinateur actif de cette organisation.");
-        }
       }
+      const actor = write
+        ? await loadAccount(client, { id: String(req.session.userId), organisationId: req.user.organisation_id })
+        : req.user;
+      if (!actor?.actif || String(actor.organisation_id) !== String(req.user.organisation_id)) fail(403, "Compte indisponible.");
+      if ((global && !isGlobalDivisionRole(actor)) || (permission && !hasEffectivePermission(actor, permission))) {
+        fail(403, "Accès interdit.");
+      }
+      if (write || scope) assertOperationalScope(actor);
+      req.actor = actor;
       const result = await action(req, client);
       if (transaction) { await client.query("COMMIT"); transaction = false; }
       res.status(result.status ?? 200).json(result.body);
@@ -90,21 +89,21 @@ async function validatePersonnel(client, req, input, previous = {}) {
   if (data.actif === undefined) data.actif = true;
   if (typeof data.actif !== "boolean") fail(400, "Statut invalide.");
 
-  const divisionId = data.division_id ?? data.departement_id ?? null;
+  const divisionId = Object.hasOwn(input, "division_id") ? input.division_id
+    : Object.hasOwn(input, "departement_id") ? input.departement_id
+    : previous.division_id ?? previous.departement_id ?? null;
   delete data.departement_id;
 
   if (divisionId === null || divisionId === "") {
     if (!previous.id) fail(400, "Division requise.");
-    if (req.accessibleDivisions !== null) {
+    if (!isGlobalDivisionRole(req.actor)) {
       fail(403, "Seul un superadministrateur peut modifier un agent non affecté.");
     }
     data.division_id = null;
   } else {
-    if (!id(String(divisionId))) fail(400, "Division invalide.");
+    if (!id(divisionId)) fail(400, "Division invalide.");
     data.division_id = String(divisionId);
-    if (req.accessibleDivisions !== null && !req.accessibleDivisions.includes(String(data.division_id))) {
-      fail(403, "Accès refusé : vous n'êtes pas responsable de cette division.");
-    }
+    assertDivisionAccess(req.actor, data.division_id);
 
     const { rows: divisions } = await client.query(
       "SELECT id, actif FROM divisions WHERE organisation_id = $1 AND id = $2",
@@ -116,6 +115,9 @@ async function validatePersonnel(client, req, input, previous = {}) {
   }
 
   if (data.utilisateur_id === undefined || data.utilisateur_id === "") data.utilisateur_id = null;
+  if (!isGlobalDivisionRole(req.actor) && String(data.utilisateur_id ?? "") !== String(previous.utilisateur_id ?? "")) {
+    fail(403, "Seul le coordonnateur peut modifier le compte lié à un agent.");
+  }
   if (data.utilisateur_id !== null) {
     if (!id(data.utilisateur_id)) fail(400, "Utilisateur invalide.");
     const { rows } = await client.query(`SELECT m.user_id FROM organisation_members m JOIN users u ON u.id = m.user_id
@@ -135,22 +137,29 @@ async function validatePersonnel(client, req, input, previous = {}) {
 export const getPersonnels = controller(async (req, client) => {
   let query = `SELECT ${columns} FROM personnel p LEFT JOIN divisions d ON d.id = p.division_id LEFT JOIN face_profiles fp ON fp.personnel_id = p.id WHERE p.organisation_id = $1`;
   const params = [req.user.organisation_id];
-  if (req.accessibleDivisions !== null) {
-    params.push(req.accessibleDivisions);
-    query += ` AND p.division_id::text = ANY($2)`;
-  }
+  query += applyDivisionFilter(req.actor, params);
   query += ` ORDER BY lower(p.nom), lower(p.prenom), p.id`;
   const { rows } = await client.query(query, params);
   return { body: { personnel: rows } };
-});
+}, { scope: true });
+
+export const getPersonnelDirectory = controller(async (req, client) => {
+  const params = [req.user.organisation_id];
+  const scope = applyDivisionFilter(req.actor, params);
+  const { rows } = await client.query(
+    `SELECT p.id, p.nom, p.prenom, p.poste, p.actif, p.division_id,
+      d.nom AS division_nom FROM personnel p
+      LEFT JOIN divisions d ON d.id = p.division_id AND d.organisation_id = p.organisation_id
+      WHERE p.organisation_id = $1${scope} ORDER BY lower(p.nom), lower(p.prenom), p.id`, params
+  );
+  return { body: { personnel: rows } };
+}, { scope: true });
 
 export const getPersonnel = controller(async (req, client) => {
   const p = await find(client, req.user.organisation_id, req.params.id);
-  if (req.accessibleDivisions !== null && !req.accessibleDivisions.includes(String(p.division_id))) {
-    fail(403, "Accès refusé : cet agent appartient à une autre division.");
-  }
+  assertPersonnelDivisionAccess(req.actor, p);
   return { body: { personnel: p } };
-}, { byId: true });
+}, { byId: true, scope: true });
 
 export const createPersonnel = controller(async (req, client) => {
   const data = await validatePersonnel(client, req, body(req, allowedInputKeys));
@@ -160,15 +169,13 @@ export const createPersonnel = controller(async (req, client) => {
   );
   const saved = await find(client, req.user.organisation_id, rows[0].id);
   const badge = saved.actif ? await insertBadge(client, req.user.organisation_id, saved.id, req.session.userId) : null;
-  return { status: 201, body: { personnel: saved, badge } };
-}, { write: true });
+  return { status: 201, body: { personnel: saved, badge: hasEffectivePermission(req.actor, "agents_badges") ? badge : null } };
+}, { write: true, permission: "agents_manage" });
 
 export const updatePersonnel = controller(async (req, client) => {
   const input = body(req, allowedInputKeys);
   const previous = await find(client, req.user.organisation_id, req.params.id);
-  if (req.accessibleDivisions !== null && !req.accessibleDivisions.includes(String(previous.division_id))) {
-    fail(403, "Accès refusé : cet agent appartient à une autre division.");
-  }
+  assertPersonnelDivisionAccess(req.actor, previous);
   const data = await validatePersonnel(client, req, input, previous);
   await client.query(`UPDATE personnel SET ${fields.map((key, i) => `${key} = $${i + 3}`).join(", ")}, updated_at = now()
     WHERE organisation_id = $1 AND id = $2`,
@@ -179,13 +186,11 @@ export const updatePersonnel = controller(async (req, client) => {
   }
   const saved = await find(client, req.user.organisation_id, req.params.id);
   return { body: { personnel: saved } };
-}, { write: true, byId: true });
+}, { write: true, byId: true, permission: "agents_manage" });
 
 export const deletePersonnel = controller(async (req, client) => {
   const previous = await find(client, req.user.organisation_id, req.params.id);
-  if (req.accessibleDivisions !== null && !req.accessibleDivisions.includes(String(previous.division_id))) {
-    fail(403, "Accès refusé : cet agent appartient à une autre division.");
-  }
+  assertPersonnelDivisionAccess(req.actor, previous);
   const org = req.user.organisation_id;
   const id = req.params.id;
 
@@ -198,9 +203,11 @@ export const deletePersonnel = controller(async (req, client) => {
   await client.query("DELETE FROM personnel WHERE organisation_id = $1 AND id = $2", [org, id]);
 
   return { status: 200, body: { success: true, message: "Agent supprimé avec succès." } };
-}, { write: true, byId: true });
+}, { write: true, byId: true, permission: "agents_manage" });
 
 export const getDivisions = controller(async (req, client) => {
+  const params = [req.user.organisation_id];
+  const scope = applyDivisionFilter(req.actor, params, { column: "d.id" });
   const { rows } = await client.query(
     `SELECT d.id, d.organisation_id, d.nom, d.actif, d.created_at, d.updated_at,
             COALESCE(
@@ -212,10 +219,10 @@ export const getDivisions = controller(async (req, client) => {
      FROM divisions d
      LEFT JOIN division_responsables dr ON dr.division_id = d.id
      LEFT JOIN users u ON u.id = dr.user_id AND u.actif = true
-     WHERE d.organisation_id = $1
+     WHERE d.organisation_id = $1${scope}
      GROUP BY d.id
      ORDER BY lower(d.nom), d.id`,
-    [req.user.organisation_id]
+    params
   );
   return { body: { divisions: rows, departements: rows } };
 });
@@ -241,10 +248,14 @@ export const createDivision = controller(async (req, client) => {
     }
   }
   return { status: 201, body: { division: rows[0], departement: rows[0] } };
-}, { write: true });
+}, { write: true, global: true });
 
 export const updateDivision = controller(async (req, client) => {
+  assertDivisionAccess(req.actor, req.params.id);
   const input = body(req, ["nom", "actif", "responsables", "responsable_ids"]);
+  if (!isGlobalDivisionRole(req.actor) && ("responsable_ids" in input || "responsables" in input)) {
+    fail(403, "Seul le coordonnateur peut modifier les responsables.");
+  }
   const { rows } = await client.query("SELECT id, nom, actif FROM divisions WHERE organisation_id = $1 AND id = $2", [req.user.organisation_id, req.params.id]);
   if (!rows[0]) fail(404, "Division introuvable.");
   const data = { ...rows[0], ...input };
@@ -272,7 +283,7 @@ export const updateDivision = controller(async (req, client) => {
     }
   }
   return { body: { division: data, departement: data } };
-}, { write: true, byId: true });
+}, { write: true, byId: true, permission: "departments" });
 
 export const deleteDivision = controller(async (req, client) => {
   const divisionId = req.params.id;
@@ -282,10 +293,11 @@ export const deleteDivision = controller(async (req, client) => {
     fail(400, "Options de suppression invalides.");
   }
   const deleteAgents = input.deleteAgents === true;
-
-  if (req.accessibleDivisions !== null && !req.accessibleDivisions.includes(String(divisionId))) {
-    fail(403, "Accès refusé : vous ne pouvez supprimer que vos propres divisions.");
+  if (deleteAgents && !hasEffectivePermission(req.actor, "agents_manage")) {
+    fail(403, "Permission de gestion du personnel requise pour supprimer les agents.");
   }
+
+  assertDivisionAccess(req.actor, divisionId);
 
   const { rows: divisions } = await client.query(
     "SELECT id, nom FROM divisions WHERE organisation_id = $1 AND id = $2 FOR UPDATE",
@@ -353,7 +365,7 @@ export const deleteDivision = controller(async (req, client) => {
       unassignedPersonnel: unassigned,
     },
   };
-}, { write: true, byId: true });
+}, { write: true, byId: true, permission: "departments" });
 
 export const assignPersonnelsToDivision = controller(async (req, client) => {
   const divisionId = req.params.id;
@@ -365,6 +377,7 @@ export const assignPersonnelsToDivision = controller(async (req, client) => {
     if (!id(String(pid))) fail(400, "Identifiant d'agent invalide.");
   }
 
+  assertDivisionAccess(req.actor, divisionId);
   const { rows: divRows } = await client.query(
     "SELECT id, nom, actif FROM divisions WHERE organisation_id = $1 AND id = $2",
     [req.user.organisation_id, divisionId]
@@ -372,19 +385,23 @@ export const assignPersonnelsToDivision = controller(async (req, client) => {
   if (!divRows[0] || !divRows[0].actif) {
     fail(400, "Division introuvable ou inactive.");
   }
-  if (req.accessibleDivisions !== null && !req.accessibleDivisions.includes(String(divisionId))) {
-    fail(403, "Accès refusé : vous n'êtes pas responsable de cette division.");
-  }
+  const personnelIds = [...new Set(personnel_ids.map(String))];
+  const { rows: agents } = await client.query(
+    "SELECT id, division_id FROM personnel WHERE organisation_id = $1 AND id = ANY($2::bigint[])",
+    [req.user.organisation_id, personnelIds]
+  );
+  if (agents.length !== personnelIds.length) fail(404, "Un ou plusieurs agents sont introuvables.");
+  for (const agent of agents) assertPersonnelDivisionAccess(req.actor, agent);
 
   const { rows: updated } = await client.query(
     `UPDATE personnel SET division_id = $1, updated_at = now()
      WHERE organisation_id = $2 AND id = ANY($3::bigint[])
      RETURNING id, nom, prenom`,
-    [divisionId, req.user.organisation_id, personnel_ids]
+    [divisionId, req.user.organisation_id, personnelIds]
   );
 
   return { body: { success: true, count: updated.length, division: divRows[0] } };
-}, { write: true, byId: true });
+}, { write: true, byId: true, permission: "departments" });
 
 // Aliases for backwards compatibility with departements
 export const getDepartements = getDivisions;

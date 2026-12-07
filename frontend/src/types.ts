@@ -108,44 +108,17 @@ export const DEFAULT_SECRETARY_PERMISSIONS: UserPermissions = {
 };
 
 export function hasPermission(
-  user: { role?: Role | string; permissions?: UserPermissions; managed_division_ids?: string[] } | null | undefined,
+  user: { role?: Role | string; permissions?: UserPermissions; isActive?: boolean } | null | undefined,
   key: keyof UserPermissions | string,
 ): boolean {
-  if (!user) return false;
+  if (!user || user.isActive === false) return false;
   if (isSuperAdmin(user.role)) return true;
+  if (["settings", "users", "schedules"].includes(String(key))) return false;
+  return user.permissions?.[key] === true;
+}
 
-  // Options d'administration et paramètres système : réservées par défaut
-  const isSettingsOrAdminOption =
-    key === "settings" || key === "users" || key === "schedules" || key === "departments";
-
-  // Si des permissions explicites sont définies sur l'utilisateur
-  if (user.permissions && Object.prototype.hasOwnProperty.call(user.permissions, key)) {
-    return Boolean(user.permissions[key]);
-  }
-
-  // Périmètre par division si configuré
-  if (Array.isArray(user.managed_division_ids) && user.managed_division_ids.length > 0) {
-    if (
-      key === "agents" ||
-      key === "agents_manage" ||
-      key === "agents_badges" ||
-      key === "leaves" ||
-      key === "presences" ||
-      key === "presences_add" ||
-      key === "presences_justify" ||
-      key === "face_enroll" ||
-      key === "reports" ||
-      key === "reports_print"
-    ) {
-      return true;
-    }
-  }
-
-  if (isSettingsOrAdminOption) {
-    return false;
-  }
-
-  return Boolean(DEFAULT_SECRETARY_PERMISSIONS[key] ?? true);
+export function hasOperationalScope(user: User | null): boolean {
+  return Boolean(user && (isSuperAdmin(user.role) || user.managed_division_ids?.length));
 }
 
 export interface User {

@@ -22,6 +22,7 @@ import { useApp } from "../../app/context";
 import { Confirm } from "../../components/ui";
 import { dateLabel, fullName, initials } from "../../utils";
 import { generateQrCodeUrl } from "../../utils/qrcode";
+import { hasPermission } from "../../types";
 import { badgesApi } from "../../services/badges";
 import { type BadgePrintFormat } from "../../components/BadgePrintFormat";
 import type { Agent } from "../../types";
@@ -39,6 +40,7 @@ export function ModalDetailAgent({
 }) {
   const { db, user, notify } = useApp();
   const client = useQueryClient();
+  const canManageBadges = hasPermission(user, "agents_badges");
   const badgeCardRef = useRef<HTMLElement>(null);
   const [exportEnCours, setExportEnCours] = useState(false);
   const [formatImpression, setFormatImpression] = useState<BadgePrintFormat>("cr80");
@@ -53,9 +55,9 @@ export function ModalDetailAgent({
   const requeteBadge = useQuery({
     queryKey: cleBadge,
     queryFn: () => badgesApi.get(agent.id),
-    enabled: Boolean(agent.id),
+    enabled: canManageBadges && Boolean(agent.id),
   });
-  const jeton = requeteBadge.data?.badge?.token;
+  const jeton = canManageBadges ? requeteBadge.data?.badge?.token : null;
 
   const requeteImage = useQuery({
     queryKey: ["badge-image", jeton],
@@ -385,7 +387,7 @@ export function ModalDetailAgent({
               )}
           </div>
 
-          <div className="agent-modal-col-badge">
+          {canManageBadges && <div className="agent-modal-col-badge">
             <div className="agent-badge-preview-card">
               <div className="agent-badge-card-header">
                 <div className="agent-badge-format-pills">
@@ -589,11 +591,11 @@ export function ModalDetailAgent({
                 </button>
               )}
             </div>
-          </div>
+          </div>}
         </div>
 
         <AnimatePresence>
-          {actionConfirmationBadge && (
+          {canManageBadges && actionConfirmationBadge && (
             <Confirm
               title="Régénérer le code QR ?"
               text="L'ancien badge QR sera immédiatement invalidé pour les prochains pointages."

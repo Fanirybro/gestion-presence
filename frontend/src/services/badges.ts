@@ -1,5 +1,5 @@
 import { apiClient } from "./api";
-import type { Attendance, Scan } from "../types";
+import type { Scan } from "../types";
 export interface BadgeData {
   id: string;
   personnel_id: string;
@@ -19,7 +19,7 @@ export const badgesApi = {
       { token, cle_idempotence: key },
     ),
   events: () =>
-    apiClient.get<{ attendance: Attendance[]; scans: Scan[] }>(
+    apiClient.get<{ scans: Scan[] }>(
       "/badges/events",
     ),
 };

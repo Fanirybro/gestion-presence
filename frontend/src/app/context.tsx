@@ -58,10 +58,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [organisation, setOrganisation] = useState<Organisation | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const personnelKey = ["personnel", user?.organisationId, user?.id];
+  const personnelKey = ["personnel", user?.organisationId, user?.id, user?.role, user?.permissions, user?.managed_division_ids];
   const personnel = useQuery({
     queryKey: personnelKey,
-    queryFn: loadPersonnel,
+    queryFn: () => loadPersonnel(user),
     enabled: Boolean(user?.organisationId),
   });
   const refreshPersonnel = async () => {
@@ -231,6 +231,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setUser(null);
         setOrganisation(null);
         setStoreScope(null);
+        client.removeQueries({ predicate: query => query.queryKey[0] !== "database" });
         client.setQueryData(["database"], readDb());
       })
       .catch((error) => notify((error as Error).message, true));

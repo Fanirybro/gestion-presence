@@ -1,4 +1,4 @@
-import { loadAccount, publicAccount } from "../utils/account.js";
+import { hasEffectivePermission, loadAccount, publicAccount } from "../utils/account.js";
 import pool from "../config/database.js";
 import { sessionCookieName, sessionCookieOptions } from "../config/session.js";
 
@@ -53,11 +53,7 @@ export function requireRole(...roles) {
 export function requirePermission(...permissionKeys) {
   return (req, res, next) => {
     if (!req.user) return res.status(401).json({ message: "Connexion requise." });
-    if (req.user.role === "SUPERADMIN" || req.user.role === "COORDINATOR") return next();
-
-    const perms = req.user.permissions || {};
-    const hasAny = permissionKeys.some((key) => perms[key] === true);
-    if (hasAny) return next();
+    if (hasEffectivePermission(req.user, ...permissionKeys)) return next();
     return res.status(403).json({ message: "Accès interdit : permission requise." });
   };
 }

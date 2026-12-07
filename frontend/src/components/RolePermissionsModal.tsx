@@ -43,6 +43,12 @@ interface PermGroupConfig {
 
 const PERMISSION_GROUPS: PermGroupConfig[] = [
   {
+    id: "dashboard",
+    title: "Tableau de bord",
+    icon: CalendarCheck,
+    items: [{ key: "dashboard", title: "Tableau de bord", description: "Afficher les indicateurs du tableau de bord" }],
+  },
+  {
     id: "pointage",
     title: "Pointage & Bornes Kiosk",
     icon: QrCode,
@@ -141,24 +147,9 @@ const PERMISSION_GROUPS: PermGroupConfig[] = [
         description: "Gérer l'organigramme et les divisions",
       },
       {
-        key: "schedules",
-        title: "Horaires de travail",
-        description: "Configurer les plages horaires et tolérances de retard",
-      },
-      {
         key: "face_enroll",
         title: "Enrôlement Facial",
         description: "Enregistrer les photos et visages des employés",
-      },
-      {
-        key: "users",
-        title: "Gestion des Utilisateurs",
-        description: "Créer des comptes et administrer les accès utilisateurs",
-      },
-      {
-        key: "settings",
-        title: "Paramètres de l'Organisation",
-        description: "Modifier les modes de pointage autorisés et options système",
       },
     ],
   },
@@ -180,7 +171,7 @@ export default function RolePermissionsModal({ role, close, onSave }: Props) {
       });
       return all;
     }
-    return { ...DEFAULT_SECRETARY_PERMISSIONS, ...(role.permissions || {}) };
+    return { ...role.permissions };
   });
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => ({
@@ -209,22 +200,7 @@ export default function RolePermissionsModal({ role, close, onSave }: Props) {
   };
 
   const togglePerm = (key: keyof UserPermissions) => {
-    if (isSuperadmin) return;
-    setPerms((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      if (key === "presences" && !next.presences) {
-        next.presences_justify = false;
-        next.presences_add = false;
-      }
-      if (key === "reports" && !next.reports) {
-        next.reports_print = false;
-      }
-      if (key === "agents" && !next.agents) {
-        next.agents_manage = false;
-        next.agents_badges = false;
-      }
-      return next;
-    });
+    if (!isSuperadmin) setPerms((previous) => ({ ...previous, [key]: previous[key] !== true }));
   };
 
   const handleActivateAll = () => {
@@ -238,9 +214,7 @@ export default function RolePermissionsModal({ role, close, onSave }: Props) {
   };
 
   const handleDeactivateAll = () => {
-    const none: UserPermissions = {
-      dashboard: true,
-    };
+    const none: UserPermissions = {};
     PERMISSION_GROUPS.forEach((g) => {
       g.items.forEach((item) => {
         none[item.key] = false;
@@ -250,7 +224,7 @@ export default function RolePermissionsModal({ role, close, onSave }: Props) {
   };
 
   const handleResetDefaults = () => {
-    setPerms({ ...DEFAULT_SECRETARY_PERMISSIONS });
+    setPerms({ ...DEFAULT_SECRETARY_PERMISSIONS, dashboard: true });
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -384,7 +358,7 @@ export default function RolePermissionsModal({ role, close, onSave }: Props) {
           {PERMISSION_GROUPS.map((group) => {
             const isOpen = Boolean(openGroups[group.id]);
             const Icon = group.icon;
-            const activeCount = group.items.filter((item) => perms[item.key]).length;
+            const activeCount = group.items.filter((item) => perms[item.key] === true).length;
             const totalCount = group.items.length;
 
             return (
@@ -416,7 +390,7 @@ export default function RolePermissionsModal({ role, close, onSave }: Props) {
                 {isOpen && (
                   <div className="perm-accordion-content">
                     {group.items.map((item) => {
-                      const active = Boolean(perms[item.key]);
+                      const active = perms[item.key] === true;
                       return (
                         <div
                           key={item.key}

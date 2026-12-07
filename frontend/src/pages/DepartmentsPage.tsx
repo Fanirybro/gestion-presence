@@ -76,13 +76,14 @@ export default function DepartmentsPage() {
   const { data: membersData } = useQuery({
     queryKey: ["personnel-members", user?.organisationId, user?.id],
     queryFn: personnelApi.members,
+    enabled: isCoordinator,
   });
   const membres = membersData?.membres || [];
 
   const canManageDepartments = hasPermission(user, "departments");
 
   // Accessible departments based on user scope
-  const allDepartments: DepartmentItem[] = (isCoordinator || managedDivisions.length === 0)
+  const allDepartments: DepartmentItem[] = isCoordinator
     ? db.departments
     : db.departments.filter((d) => managedDivisions.includes(String(d.id)));
 
@@ -90,7 +91,7 @@ export default function DepartmentsPage() {
   const totalCount = allDepartments.length;
   const activeCount = allDepartments.filter((d) => d.isActive !== false).length;
   const inactiveCount = totalCount - activeCount;
-  const totalAgentsCount = (isCoordinator || managedDivisions.length === 0)
+  const totalAgentsCount = isCoordinator
     ? db.agents.filter((a) => Boolean(a.departmentId)).length
     : db.agents.filter((a) => Boolean(a.departmentId) && managedDivisions.includes(String(a.departmentId))).length;
 
@@ -168,7 +169,7 @@ export default function DepartmentsPage() {
       } else if (modalMode === "RENAME" && targetDept) {
         await personnelApi.updateDepartment(targetDept.id, {
           nom: trimmed,
-          responsable_ids: selectedResponsableIds,
+          ...(isCoordinator ? { responsable_ids: selectedResponsableIds } : {}),
         });
         notify("Division mise à jour avec succès.");
       }
@@ -193,14 +194,16 @@ export default function DepartmentsPage() {
       setConfirmDelete(null);
       setDeleteAgents(false);
       await refreshPersonnel();
-      if (!deleteAgents && result.unassignedPersonnel.length > 0) {
+      if (isCoordinator && !deleteAgents && result.unassignedPersonnel.length > 0) {
         setUnassignedPersonnel(result.unassignedPersonnel);
         setAssignmentDivisionId("");
       } else {
         notify(
           deleteAgents
             ? `Division supprimée et ${result.deletedAgentsCount} agent(s) supprimé(s).`
-            : "Division supprimée avec succès.",
+            : result.unassignedPersonnel.length > 0
+              ? "Division supprimée. Le coordonnateur peut réaffecter les agents conservés."
+              : "Division supprimée avec succès.",
         );
       }
     } catch (err) {
@@ -268,7 +271,7 @@ export default function DepartmentsPage() {
         title="Divisions"
         subtitle="Gestion des divisions et des responsables"
       >
-        {canManageDepartments && (
+        {isCoordinator && (
           <button className="button primary" onClick={handleOpenCreate}>
             <Plus size={16} />
             Nouvelle division
@@ -517,7 +520,7 @@ export default function DepartmentsPage() {
                         <RowActionsMenu
                           ariaLabel={`Actions pour la division ${dept.name}`}
                           items={[
-                            {
+                            hasPermission(user, "agents") && {
                               label: "Voir les agents",
                               icon: <Users size={14} />,
                               onClick: () => navigate(`/agents?department=${dept.id}`),
@@ -529,7 +532,7 @@ export default function DepartmentsPage() {
                               onClick: () => setAddingPersonnelToDept(dept),
                             },
                             {
-                              label: "Modifier / Responsables",
+                              label: isCoordinator ? "Modifier / Responsables" : "Renommer la division",
                               icon: <Pencil size={14} />,
                               disabled: pending,
                               onClick: () => handleOpenRename(dept),
@@ -601,7 +604,7 @@ export default function DepartmentsPage() {
                 <small>Nom clair et explicite pour identifier cette division.</small>
               </div>
 
-              <div className="field">
+              {isCoordinator && <div className="field">
                 <label>Responsable(s) assigné(s)</label>
                 <div
                   style={{
@@ -664,7 +667,7 @@ export default function DepartmentsPage() {
                 <small>
                   Les responsables auront accès uniquement aux personnels, pointages et congés de cette division.
                 </small>
-              </div>
+              </div>}
 
               {error && (
                 <p className="form-error" role="alert">
@@ -721,12 +724,13 @@ export default function DepartmentsPage() {
             <div style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 16 }}>
               <AlertTriangle size={20} color="#b45309" style={{ flexShrink: 0, marginTop: 2 }} />
               <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
-                Cette action est irréversible. Les agents peuvent être conservés sans division
-                ou supprimés définitivement avec leurs données de présence.
+                {hasPermission(user, "agents_manage")
+                  ? "Cette action est irréversible. Vous pouvez conserver les agents sans division ou les supprimer avec leurs données de présence."
+                  : "Cette action est irréversible. Les agents de cette division seront conservés sans affectation."}
               </p>
             </div>
 
-            <label style={{ display: "flex", alignItems: "flex-start", gap: 9, padding: 12, border: "1px solid #d9e2dc", borderRadius: 9, marginBottom: 18, cursor: pending ? "not-allowed" : "pointer" }}>
+            {hasPermission(user, "agents_manage") && <label style={{ display: "flex", alignItems: "flex-start", gap: 9, padding: 12, border: "1px solid #d9e2dc", borderRadius: 9, marginBottom: 18, cursor: pending ? "not-allowed" : "pointer" }}>
               <input
                 type="checkbox"
                 checked={deleteAgents}
@@ -740,7 +744,7 @@ export default function DepartmentsPage() {
                   Les agents et leurs pointages, présences, badges, absences autorisées et profils faciaux seront supprimés.
                 </small>
               </span>
-            </label>
+            </label>}
 
             {deleteAgents && (
               <p role="alert" style={{ color: "#a4384c", fontSize: 12, margin: "-6px 0 14px" }}>

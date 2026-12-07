@@ -1,10 +1,10 @@
 import { Router } from "express";
-import { requireAuth, requireOrganisation, requirePermission } from "../middlewares/authMiddlewares.js";
+import { requireAuth, requireOrganisation, requirePermission, requireRole } from "../middlewares/authMiddlewares.js";
 import { getDepartements, createDepartement, updateDepartement, assignPersonnelsToDivision } from "../controllers/personnelsControllers.js";
 const router = Router();
 router.use(requireAuth, requireOrganisation);
 router.get("/", getDepartements);
-router.post("/", requirePermission("departments"), createDepartement);
+router.post("/", requireRole("SUPERADMIN"), createDepartement);
 router.patch("/:id", requirePermission("departments"), updateDepartement);
 router.post("/:id/assign-personnels", requirePermission("departments"), assignPersonnelsToDivision);
 export default router;
