@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Link } from "react-router-dom";
 import faceApi from "./faceApi";
 import {
   loadFaceDetectionModels,
@@ -13,7 +12,6 @@ import {
   Sparkles,
   RefreshCw,
   ScanLine,
-  UserCheck,
   CheckCircle2,
   Clock,
   User,
@@ -367,10 +365,6 @@ export default function FaceCheckInPage() {
               </span>
             </div>
 
-            <Link to="/admin/face-setup" className="button">
-              <UserCheck size={16} />
-              <span>Enrôlement</span>
-            </Link>
           </>
         )}
       </Heading>

@@ -106,7 +106,6 @@ export default function DashboardLayout() {
       { path: "/agents/new", name: "Nouvel agent", icon: Users, permission: "agents_manage" },
       { path: "/agents/badges", name: "Badges du personnel", icon: QrCode, permission: "agents_badges" },
     ] : []),
-    { path: "/admin/face-setup", name: "Enrôlement facial", icon: Camera, permission: "face_enroll" },
     { path: "/departments", name: "Divisions", icon: Layers, permission: "departments" },
     { path: "/presences", name: "Présences", icon: CalendarCheck, permission: "presences" },
     { path: "/reports", name: "Rapports", icon: Files, permission: "reports" },

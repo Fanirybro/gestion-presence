@@ -53,9 +53,6 @@ const UserCreate = lazy(() =>
 const FaceCheckInPage = lazy(
   () => import("./modules/face-recognition/FaceCheckInPage"),
 );
-const FaceEnrollComponent = lazy(
-  () => import("./modules/face-recognition/FaceEnrollComponent"),
-);
 const client = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });
@@ -243,10 +240,6 @@ export default function App() {
                     </Route>
                     <Route element={<PermissionGuard permission="settings" />}>
                       <Route path="/settings" element={<SettingsPage />} />
-                    </Route>
-                    <Route element={<PermissionGuard permission="face_enroll" />}>
-                      <Route path="/admin/face-setup" element={<FaceEnrollComponent />} />
-                      <Route path="/face-enroll" element={<Navigate to="/admin/face-setup" replace />} />
                     </Route>
                     <Route path="*" element={<ErrorPage />} />
                   </Route>
