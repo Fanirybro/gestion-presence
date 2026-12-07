@@ -55,26 +55,6 @@ export function requirePermission(...permissionKeys) {
     if (!req.user) return res.status(401).json({ message: "Connexion requise." });
     if (req.user.role === "SUPERADMIN" || req.user.role === "COORDINATOR") return next();
 
-    // Les responsables de division ont accès opérationnel aux actions de leur périmètre
-    if (Array.isArray(req.user.managed_division_ids) && req.user.managed_division_ids.length > 0) {
-      const divisionScopedPermissions = [
-        "departments",
-        "agents",
-        "agents_manage",
-        "agents_badges",
-        "presences",
-        "presences_add",
-        "presences_justify",
-        "leaves",
-        "face_enroll",
-        "reports",
-        "reports_print",
-      ];
-      if (permissionKeys.some((key) => divisionScopedPermissions.includes(key))) {
-        return next();
-      }
-    }
-
     const perms = req.user.permissions || {};
     const hasAny = permissionKeys.some((key) => perms[key] === true);
     if (hasAny) return next();
