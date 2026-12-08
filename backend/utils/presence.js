@@ -83,13 +83,3 @@ export async function reconcileAbsences(client, org, start, end, actor = "COORDI
     WHERE presences_journalieres.source = 'AUTOMATIC' AND presences_journalieres.arrivee_at IS NULL
       AND presences_journalieres.statut IS DISTINCT FROM EXCLUDED.statut`, params);
 }
-
-export function lateForArrival(schedules, date, arrivalDate, time) {
-  const offset = (Date.parse(arrivalDate) - Date.parse(date)) / 86400000;
-  const minute = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
-  const arrival = offset * 1440 + minute(time);
-  const slots = schedules.map(s => ({ ...s, begin: minute(s.start), finish: minute(s.end) + (s.fin_jour_suivant ? 1440 : 0) })).sort((a,b) => a.begin-b.begin);
-  const slot = slots.find(s => arrival >= s.begin && arrival < s.finish) ?? slots.find(s => arrival < s.begin) ?? slots.at(-1);
-  if (!slot || offset < 0 || offset > 1 || (offset === 1 && (!slot.fin_jour_suivant || arrival >= slot.finish))) fail(400, "L’arrivée ne correspond pas aux créneaux de cette journée.");
-  return Math.max(0, arrival - slot.begin - slot.tolerance);
-}

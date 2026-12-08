@@ -44,10 +44,6 @@ test("simple by default, persistent choice, shared data and unchanged permission
     page.getByRole("heading", { name: "Accès réservé" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Simple", exact: true }).click();
-  await page.goto("/presences/ajouter");
-  await expect(
-    page.getByText("Une intervention du coordinateur est nécessaire"),
-  ).toBeVisible();
   expect(
     await page.evaluate(() => localStorage.getItem("presence-qr.demo.v1")),
   ).toBe(before);

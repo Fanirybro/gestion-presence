@@ -72,7 +72,6 @@ export interface UserPermissions {
   kiosk?: boolean;
   presences?: boolean;
   presences_justify?: boolean;
-  presences_add?: boolean;
   reports?: boolean;
   reports_print?: boolean;
   leaves?: boolean;
@@ -93,7 +92,6 @@ export const DEFAULT_SECRETARY_PERMISSIONS: UserPermissions = {
   kiosk: true,
   presences: true,
   presences_justify: true,
-  presences_add: true,
   reports: true,
   reports_print: true,
   leaves: true,

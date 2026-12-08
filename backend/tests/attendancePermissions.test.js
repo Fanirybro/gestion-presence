@@ -103,16 +103,14 @@ test("présences et absences : droits et périmètre par division", async t => {
     assert.equal(row.version, undefined);
   });
 
-  await t.test("les corrections et justifications ont des permissions distinctes", async () => {
-    assert.equal((await request("/presences/1", "PATCH", change)).status, 403);
-    assert.equal((await request("/presences/1/justify", "POST", change)).status, 403);
+  await t.test("la correction des horaires est retirée et la justification reste autorisée par permission", async () => {
     actor.permissions.presences_add = true;
-    assert.equal((await request("/presences/2", "PATCH", change)).status, 403);
-    assert.equal((await request("/presences/1", "PATCH", change)).status, 200);
+    assert.equal((await request("/presences/1", "PATCH", change)).status, 404);
+    assert.equal((await request("/presences/1/justify", "POST", change)).status, 403);
     actor.permissions = { presences_justify: true };
     assert.equal((await request("/presences/2/justify", "POST", change)).status, 403);
     assert.equal((await request("/presences/1/justify", "POST", change)).status, 200);
-    assert.equal(writes.length, 2);
+    assert.equal(writes.length, 1);
   });
 
   await t.test("absences : vérifier la division de départ, de destination et le périmètre vide", async () => {

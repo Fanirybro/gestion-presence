@@ -14,7 +14,6 @@ import { BootstrapSkeleton } from "./components/Skeleton";
 import DashboardLayout from "./layouts/DashboardLayout";
 import OrganisationSetup from "./pages/OrganisationSetup";
 import Login from "./pages/Login";
-import ForgottenAttendance from "./pages/ForgottenAttendance";
 import { pageModules } from "./app/pageModules";
 import "./App.css";
 import "./motion.css";
@@ -193,11 +192,6 @@ export default function App() {
                         path="/absences/:id"
                         element={<PresenceDetails />}
                       />
-                    </Route>
-                    <Route element={<PermissionGuard permission="presences_add" />}>
-                      <Route element={<PermissionGuard permission="presences" />}>
-                        <Route path="/presences/ajouter" element={<ForgottenAttendance />} />
-                      </Route>
                     </Route>
                     <Route element={<PermissionGuard permission="reports" />}>
                       <Route path="/reports" element={<Reports />} />

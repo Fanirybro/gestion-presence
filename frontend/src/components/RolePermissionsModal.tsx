@@ -81,12 +81,6 @@ const PERMISSION_GROUPS: PermGroupConfig[] = [
         description: "Enregistrer un motif d'absence justifiée pour un agent",
         isSubItem: true,
       },
-      {
-        key: "presences_add",
-        title: "Ajout manuel / Saisie de secours",
-        description: "Ajouter ou corriger manuellement un pointage oublié",
-        isSubItem: true,
-      },
     ],
   },
   {

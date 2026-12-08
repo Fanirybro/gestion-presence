@@ -250,12 +250,10 @@ correspondent plus au parcours de connexion réel.
 
 `GET /api/presences?start=YYYY-MM-DD&end=YYYY-MM-DD` retourne les relevés de
 l'organisation et matérialise les absences journalières arrivées au dernier seuil
-d'absence configuré. Un congé actif devient une absence justifiée. Une arrivée QR
-ou corrigée est classée `PRESENT` ou `LATE` par rapport au créneau concerné, sa
+d'absence configuré. Un congé actif devient une absence justifiée. Une arrivée QR est classée `PRESENT` ou `LATE` par rapport au créneau concerné, sa
 tolérance et, pour le soir, le jour de début du créneau.
 
-`GET /api/presences/:id` retourne le relevé et son journal. Le coordinateur peut
-le corriger avec `PATCH /api/presences/:id` ou justifier une absence avec
+`GET /api/presences/:id` retourne le relevé et son journal. La justification d’une absence utilise
 `POST /api/presences/:id/justify`. Chaque opération exige un motif et la version
 du relevé ; elle est refusée si une autre personne l'a modifié entre-temps.
 

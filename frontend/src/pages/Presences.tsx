@@ -6,7 +6,6 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import {
   RotateCcw,
   Search,
-  Pencil,
   UserCheck,
   Clock3,
   UserX,
@@ -54,7 +53,6 @@ export function Presences({
   const navigate = useNavigate();
   const client = useQueryClient();
   const [modal, setModal] = useState<{
-    type: "correct" | "justify";
     record: PresenceRecord;
   } | null>(null);
   const [error, setError] = useState("");
@@ -68,20 +66,8 @@ export function Presences({
     const values = new FormData(form);
     const reason = String(values.get("reason") || "").trim();
     try {
-      if (modal.type === "justify") {
-        await presencesApi.justify(p.id, { reason, version: p.version });
-        notify("Justification d’absence enregistrée avec succès.");
-      } else {
-        await presencesApi.correct(p.id, {
-          arrival: String(values.get("arrival") || ""),
-          departure: String(values.get("departure") || ""),
-          arrivalDate: String(values.get("arrivalDate") || p.date),
-          departureDate: String(values.get("departureDate") || p.date),
-          reason,
-          version: p.version,
-        });
-        notify("Correction de présence enregistrée avec succès.");
-      }
+      await presencesApi.justify(p.id, { reason, version: p.version });
+      notify("Justification d’absence enregistrée avec succès.");
       await client.invalidateQueries({ queryKey: ["presences"] });
       setModal(null);
     } catch (err) {
@@ -392,7 +378,6 @@ export function Presences({
           rows={rows.map((p) => {
             const a = db.agents.find((a) => a.id === p.agentId);
             const slot = p.periode || p.period || "MATIN";
-            const canCorrect = hasPermission(user, "presences_add");
             const canJustify = ["ABSENT", "JUSTIFIED"].includes(p.status) && hasPermission(user, "presences_justify");
 
             return [
@@ -448,20 +433,12 @@ export function Presences({
                       navigate(`/presences/${p.id}`);
                     },
                   },
-                  canCorrect && {
-                    label: "Corriger",
-                    icon: <Pencil size={14} />,
-                    onClick: () => {
-                      setError("");
-                      setModal({ type: "correct", record: p });
-                    },
-                  },
                   canJustify && {
                     label: "Justifier l’absence",
                     icon: <CheckSquare size={14} />,
                     onClick: () => {
                       setError("");
-                      setModal({ type: "justify", record: p });
+                      setModal({ record: p });
                     },
                   },
                 ]}
@@ -476,11 +453,7 @@ export function Presences({
         {modal && (
           <Modal
             key="presence-inline-edit"
-            title={
-              modal.type === "correct"
-                ? `Corriger la présence — ${fullName(db.agents.find((a) => a.id === modal.record.agentId))}`
-                : `Justifier l’absence — ${fullName(db.agents.find((a) => a.id === modal.record.agentId))}`
-            }
+            title={`Justifier l’absence — ${fullName(db.agents.find((a) => a.id === modal.record.agentId))}`}
             close={() => {
               if (!saving) setModal(null);
             }}
@@ -491,38 +464,6 @@ export function Presences({
                 void handleSaveModal(e.currentTarget);
               }}
             >
-              {modal.type === "correct" && (
-                <div className="form-grid">
-                  <Field label="Arrivée">
-                    <input
-                      name="arrival"
-                      type="time"
-                      defaultValue={modal.record.arrivalAt}
-                    />
-                  </Field>
-                  <Field label="Date d’arrivée">
-                    <input
-                      name="arrivalDate"
-                      type="date"
-                      defaultValue={modal.record.arrivalDate || modal.record.date}
-                    />
-                  </Field>
-                  <Field label="Départ">
-                    <input
-                      name="departure"
-                      type="time"
-                      defaultValue={modal.record.departureAt}
-                    />
-                  </Field>
-                  <Field label="Date de départ">
-                    <input
-                      name="departureDate"
-                      type="date"
-                      defaultValue={modal.record.departureDate || modal.record.date}
-                    />
-                  </Field>
-                </div>
-              )}
               <Field label="Motif obligatoire" hint="Veuillez préciser la raison de cette modification">
                 <textarea
                   name="reason"
@@ -569,7 +510,7 @@ export function PresenceDetails() {
       : "/presences";
   const { db, user, notify } = useApp();
   const client = useQueryClient();
-  const [modal, setModal] = useState<"correct" | "justify" | null>(null);
+  const [modal, setModal] = useState(false);
   const [error, setError] = useState("");
   const detail = useQuery({ queryKey: ["presence", user?.organisationId, user?.id, user?.managed_division_ids, id], queryFn: () => presencesApi.get(id!), enabled: Boolean(id) });
   if (detail.isPending) return <p role="status">Chargement du relevé…</p>;
@@ -580,16 +521,10 @@ export function PresenceDetails() {
     const values = new FormData(form);
     const reason = String(values.get("reason") || "").trim();
     try {
-      const result = modal === "justify"
-        ? await presencesApi.justify(p.id, { reason, version: p.version })
-        : await presencesApi.correct(p.id, {
-            arrival: String(values.get("arrival") || ""), departure: String(values.get("departure") || ""),
-            arrivalDate: String(values.get("arrivalDate") || p.date), departureDate: String(values.get("departureDate") || p.date),
-            reason, version: p.version,
-          });
-      client.setQueryData(["presence", id], { ...detail.data, attendance: result.attendance });
+      const result = await presencesApi.justify(p.id, { reason, version: p.version });
+      client.setQueryData(["presence", user?.organisationId, user?.id, user?.managed_division_ids, id], { ...detail.data, attendance: result.attendance });
       await client.invalidateQueries({ queryKey: ["presences"] });
-      setModal(null); setError(""); notify("Relevé mis à jour.");
+      setModal(false); setError(""); notify("Relevé mis à jour.");
     } catch (err) { setError((err as Error).message); }
   };
   return (
@@ -605,22 +540,10 @@ export function PresenceDetails() {
             className="button"
             onClick={() => {
               setError("");
-              setModal("justify");
+              setModal(true);
             }}
           >
             Justifier l’absence
-          </button>
-        )}
-        {hasPermission(user, "presences_add") && (
-          <button
-            className="button primary"
-            onClick={() => {
-              setError("");
-              setModal("correct");
-            }}
-          >
-            <Pencil size={16} />
-            Corriger
           </button>
         )}
       </Heading>
@@ -663,12 +586,8 @@ export function PresenceDetails() {
         {modal && (
           <Modal
             key="presence-edit"
-            title={
-              modal === "correct"
-                ? "Corriger la présence"
-                : "Justifier l’absence"
-            }
-            close={() => setModal(null)}
+            title="Justifier l’absence"
+            close={() => setModal(false)}
           >
             <form
               onSubmit={(e) => {
@@ -676,26 +595,6 @@ export function PresenceDetails() {
                 void save(e.currentTarget);
               }}
             >
-              {modal === "correct" && (
-                <div className="form-grid">
-                  <Field label="Arrivée">
-                    <input
-                      name="arrival"
-                      type="time"
-                      defaultValue={p.arrivalAt}
-                    />
-                  </Field>
-                  <Field label="Date d’arrivée"><input name="arrivalDate" type="date" defaultValue={p.arrivalDate || p.date} /></Field>
-                  <Field label="Départ">
-                    <input
-                      name="departure"
-                      type="time"
-                      defaultValue={p.departureAt}
-                    />
-                  </Field>
-                  <Field label="Date de départ"><input name="departureDate" type="date" defaultValue={p.departureDate || p.date} /></Field>
-                </div>
-              )}
               <Field label="Motif obligatoire">
                 <textarea
                   name="reason"
@@ -715,7 +614,7 @@ export function PresenceDetails() {
                 <button
                   type="button"
                   className="button"
-                  onClick={() => setModal(null)}
+                  onClick={() => setModal(false)}
                 >
                   Annuler
                 </button>
