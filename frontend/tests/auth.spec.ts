@@ -172,7 +172,7 @@ test("interface mobile sans débordement et captures", async ({ page }) => {
   await mockApi(page);
   await page.goto("/login");
   await expect(
-    page.getByRole("heading", { name: "Heureux de vous retrouver." }),
+    page.getByRole("heading", { name: "Connexion à presence+" }),
   ).toBeVisible();
   await page.screenshot({
     path: "test-results/auth-desktop.png",

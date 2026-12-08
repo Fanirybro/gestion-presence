@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { ArrowRight, Eye, EyeOff, LockKeyhole } from "lucide-react";
+import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import { useApp } from "../app/context";
 import AuthLayout from "../components/AuthLayout";
 export default function Login({
@@ -39,16 +39,11 @@ export default function Login({
         </Link>
       </nav>
       <div className="auth-heading">
-        <span className="auth-kicker">
-          {signupMode ? "BIENVENUE SUR PRESENCE+" : "VOTRE ESPACE VOUS ATTEND"}
-        </span>
-        <h2>
-          {signupMode ? "Faisons connaissance." : "Heureux de vous retrouver."}
-        </h2>
+        <h2>{signupMode ? "Créer votre compte presence+" : "Connexion à presence+"}</h2>
         <p>
           {signupMode
-            ? "Créez votre compte, puis retrouvez votre organisation."
-            : "Connectez-vous pour retrouver votre équipe."}
+            ? "Après l’inscription, vous pourrez créer une organisation ou en rejoindre une avec son code."
+            : "Accédez aux pointages et aux relevés de présence de votre organisation."}
         </p>
       </div>
       <form
@@ -136,7 +131,7 @@ export default function Login({
           </label>
           {signupMode && (
             <small id="password-hint">
-              Utilisez au moins 12 caractères pour protéger votre compte.
+              Le mot de passe doit contenir au moins 12 caractères.
             </small>
           )}
           {error && (
@@ -154,13 +149,10 @@ export default function Login({
           </button>
         </fieldset>
       </form>
-      <p className="auth-reassurance">
-        <LockKeyhole size={16} /> Un accès personnel à votre espace d’équipe.
-      </p>
       <p className="auth-alternate">
         {signupMode
           ? "Vous avez déjà un compte ?"
-          : "Vous découvrez presence+ ?"}{" "}
+          : "Vous n’avez pas encore de compte ?"}{" "}
         <Link
           to={signupMode ? "/login" : "/signup"}
           onClick={() => setError("")}

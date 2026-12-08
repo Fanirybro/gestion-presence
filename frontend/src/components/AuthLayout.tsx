@@ -16,22 +16,22 @@ export default function AuthLayout({
           <span>presence+</span>
         </a>
         <div className="auth-story-main">
-          <p className="auth-kicker">LE POINT DE RENCONTRE DE VOTRE ÉQUIPE</p>
+          <p className="auth-kicker">GESTION DES PRÉSENCES</p>
           <h1>
-            Chaque journée
+            Des pointages
             <br />
-            commence
+            au suivi des
             <br />
-            <em>ensemble.</em>
+            <em>présences.</em>
           </h1>
           <p className="auth-story-copy">
-            Un espace commun pour les présences,
+            Enregistrez les arrivées et les départs,
             <br />
-            les équipes et le quotidien.
+            suivez les retards et gérez les absences.
           </p>
           <div className="auth-pass" aria-hidden="true">
             <div className="auth-pass-top">
-              <span>PRESENCE+ · ESPACE ÉQUIPE</span>
+              <span>EXEMPLE DE BADGE</span>
               <ScanLine size={23} />
             </div>
             <div className="auth-pass-middle">
@@ -40,11 +40,11 @@ export default function AuthLayout({
               </span>
               <div>
                 <strong>
-                  Une équipe.
+                  Badge du
                   <br />
-                  Un même espace.
+                  personnel
                 </strong>
-                <span>Connectés au quotidien</span>
+                <span>Pointage par code QR</span>
               </div>
             </div>
             <div className="auth-pass-bottom">
@@ -52,18 +52,18 @@ export default function AuthLayout({
                 <Check size={14} />{" "}
                 {onboarding
                   ? "Votre compte est prêt"
-                  : "Votre journée, bien organisée"}
+                  : "Arrivées et départs"}
               </span>
               <span>●</span>
             </div>
           </div>
         </div>
-        <p className="auth-story-footer">presence+ — Gestion de présence du personnel</p>
+        <p className="auth-story-footer">Pointage par badge QR ou reconnaissance faciale</p>
       </aside>
       <section className="auth-panel">
         <div className="auth-panel-inner">{children}</div>
         <footer className="auth-footer">
-          presence+ · Votre espace de travail partagé
+          presence+ · Gestion des présences du personnel
         </footer>
       </section>
     </main>
