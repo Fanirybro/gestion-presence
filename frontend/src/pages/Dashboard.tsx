@@ -339,7 +339,7 @@ export default function Dashboard() {
             {/* Division leader */}
             {topDivision && (
               <div className="donut-top-dept">
-                <div className="top-dept-icon">🏆</div>
+                <div className="top-dept-icon"><Award size={20} aria-hidden="true" /></div>
                 <div className="top-dept-meta">
                   <span className="top-dept-tag">Meilleur taux</span>
                   <strong className="top-dept-name">{topDivision.name}</strong>
