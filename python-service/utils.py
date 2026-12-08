@@ -107,6 +107,29 @@ def extract_face_embedding(img: np.ndarray) -> List[float]:
     return embedding
 
 
+def select_pointage_face(faces: np.ndarray) -> np.ndarray:
+    """Isole le visage principal et détecte un second visage de taille significative."""
+    main = max(faces, key=lambda item: item[2] * item[3])
+    if len(faces) == 1:
+        return main
+    main_area = float(main[2] * main[3])
+    for other in faces:
+        other_area = float(other[2] * other[3])
+        # Les petits visages en arrière-plan ne participent pas au pointage.
+        if other_area < main_area * 0.25:
+            continue
+
+        top_left = np.maximum(main[:2], other[:2])
+        bottom_right = np.minimum(main[:2] + main[2:4], other[:2] + other[2:4])
+        overlap = float(np.prod(np.maximum(0, bottom_right - top_left)))
+        landmarks_distance = float(np.linalg.norm(main[8:10] - other[8:10]))
+        # Deux cadres qui couvrent la même zone et trouvent le même nez sont un doublon.
+        if overlap >= other_area * 0.65 and landmarks_distance <= min(main[2], main[3]) * 0.15:
+            continue
+        raise ValueError("Plusieurs visages sont visibles au premier plan. Placez-vous seul devant la caméra.")
+    return main
+
+
 def describe_face(img: np.ndarray, require_single: bool = False) -> Tuple[List[float], float]:
     """Renvoie le vecteur du visage et la position du nez le long de l'axe des yeux."""
     with _models_lock:
@@ -116,10 +139,7 @@ def describe_face(img: np.ndarray, require_single: bool = False) -> Tuple[List[f
         _, faces = detector.detect(img)
         if faces is None or len(faces) == 0:
             raise ValueError("Aucun visage détecté sur l'image.")
-        if require_single and len(faces) != 1:
-            raise ValueError("Un seul visage doit être visible pendant le pointage.")
-
-        face = max(faces, key=lambda item: item[2] * item[3])
+        face = select_pointage_face(faces) if require_single else max(faces, key=lambda item: item[2] * item[3])
         feature = recognizer.feature(recognizer.alignCrop(img, face))
 
     norm = np.linalg.norm(feature)

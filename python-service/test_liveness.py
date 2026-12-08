@@ -1,7 +1,31 @@
 import unittest
 from unittest.mock import patch
 
-from utils import verify_head_turn
+import numpy as np
+
+from utils import select_pointage_face, verify_head_turn
+
+
+class PointageFaceSelectionTest(unittest.TestCase):
+    @staticmethod
+    def detection(x, y, width, height):
+        face = np.zeros(15)
+        face[:4] = [x, y, width, height]
+        face[8:10] = [x + width / 2, y + height / 2]
+        return face
+
+    def test_duplicate_and_small_background_face_do_not_block(self):
+        main = self.detection(170, 130, 180, 200)
+        duplicate = self.detection(175, 134, 176, 194)
+        background = self.detection(410, 110, 55, 60)
+        selected = select_pointage_face(np.array([duplicate, background, main]))
+        np.testing.assert_array_equal(selected, main)
+
+    def test_distinct_foreground_face_still_blocks(self):
+        main = self.detection(170, 130, 180, 200)
+        other = self.detection(355, 130, 130, 160)
+        with self.assertRaisesRegex(ValueError, "Plusieurs visages"):
+            select_pointage_face(np.array([main, other]))
 
 
 class HeadTurnTest(unittest.TestCase):
