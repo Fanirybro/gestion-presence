@@ -3,6 +3,7 @@ import { requireAuth, requireOrganisation, requirePermission } from "../../middl
 import {
   enrollFace,
   checkInFace,
+  startFaceChallenge,
   listPersonnel,
   deleteProfile,
   listAttendances,
@@ -15,6 +16,7 @@ router.use(requireAuth, requireOrganisation);
 
 // Routes principales spécifiées dans le cahier des charges
 router.post("/enroll", requirePermission("face_enroll"), enrollFace);
+router.post("/check-in/challenge", requirePermission("kiosk"), startFaceChallenge);
 router.post("/check-in", requirePermission("kiosk"), checkInFace);
 
 // Routes pour l'enrôlement du personnel

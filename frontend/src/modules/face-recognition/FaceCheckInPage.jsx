@@ -61,9 +61,7 @@ export default function FaceCheckInPage() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [healthStatus, setHealthStatus] = useState(null);
 
-  // Détection faciale & Compte à rebours 3s
-  const [countdown, setCountdown] = useState(null); // 3, 2, 1 ou null
-  const [isFlashing, setIsFlashing] = useState(false);
+  const [captureInstruction, setCaptureInstruction] = useState(null);
   const [faceAlignment, setFaceAlignment] = useState({
     isCentered: false,
     reason: "no_face",
@@ -75,7 +73,7 @@ export default function FaceCheckInPage() {
   const [resultCooldown, setResultCooldown] = useState(null); // 5s pour succès, 3s pour erreur
 
   const [attendances, setAttendances] = useState([]);
-  const lastRequestTimeRef = useRef(0);
+  const attemptInProgress = useRef(false);
 
   // initialisation caméra
   const startCamera = async () => {
@@ -180,31 +178,40 @@ export default function FaceCheckInPage() {
 
   // traitement du pointage
   const performCheckIn = useCallback(async () => {
-    const now = Date.now();
-    if (now - lastRequestTimeRef.current < 2500) return;
-    if (isProcessing || !videoRef.current || cameraModal !== null) return;
-
     const video = videoRef.current;
+    const stream = streamRef.current;
     const canvas = canvasRef.current;
-    if (!video || !canvas || video.readyState < 2) return;
-
-    lastRequestTimeRef.current = now;
-    setIsProcessing(true);
-    setCountdown(null);
-
-    canvas.width = video.videoWidth || 640;
-    canvas.height = video.videoHeight || 480;
+    if (attemptInProgress.current || !video || !stream || !canvas || video.readyState < 2) return;
     const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      setIsProcessing(false);
-      return;
-    }
+    if (!ctx) return;
 
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const b64Image = canvas.toDataURL("image/jpeg", 0.9);
+    attemptInProgress.current = true;
+    setIsProcessing(true);
+    setCaptureInstruction("Regardez la caméra de face.");
+    canvas.width = Math.min(video.videoWidth, 640);
+    canvas.height = Math.round(video.videoHeight * canvas.width / video.videoWidth);
+    const cameraStillActive = () => streamRef.current === stream && video.readyState >= 2;
+    const capture = () => {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", 0.8);
+    };
 
     try {
-      const res = await faceApi.recognizeAndCheckIn(b64Image);
+      const { challengeId, direction } = await faceApi.startChallenge();
+      if (!cameraStillActive()) return;
+      const frames = [capture()];
+      const side = direction === "left" ? "gauche" : "droite";
+      setCaptureInstruction(`Tournez légèrement la tête vers votre ${side} et gardez cette position.`);
+
+      for (let i = 1; i < 8; i++) {
+        await new Promise(resolve => setTimeout(resolve, 400));
+        if (!cameraStillActive()) return;
+        frames.push(capture());
+      }
+
+      setCaptureInstruction("Vérification du mouvement et du visage…");
+      const res = await faceApi.checkIn(challengeId, frames);
+      if (!cameraStillActive()) return;
 
       const isRejected = res.rejected === true;
       const isSuccess = (res.match === true || res.status === "MATCH_FOUND") && !isRejected;
@@ -245,7 +252,7 @@ export default function FaceCheckInPage() {
         playBeep(300, 0.3);
         setCameraModal({
           status: "error",
-          title: "Visage Non Reconnu",
+          title: res.livenessRejected ? "Mouvement non validé" : "Visage non reconnu",
           agent: null,
           message:
             res.message ||
@@ -254,18 +261,21 @@ export default function FaceCheckInPage() {
         setResultCooldown(4);
       }
     } catch (err) {
+      if (!cameraStillActive()) return;
       playBeep(250, 0.35);
       setCameraModal({
         status: "error",
         title: "Erreur de Pointage",
         agent: null,
-        message: err.message || "Erreur de communication avec le serveur.",
+        message: err.response?.data?.message || err.message || "Erreur de communication avec le serveur.",
       });
       setResultCooldown(4);
     } finally {
+      attemptInProgress.current = false;
+      setCaptureInstruction(null);
       setIsProcessing(false);
     }
-  }, [isProcessing, cameraModal]);
+  }, []);
 
   // détection continue du visage
   useEffect(() => {
@@ -288,19 +298,11 @@ export default function FaceCheckInPage() {
             reason: "no_face",
             message: "Placez votre visage dans le repère circulaire",
           });
-          setCountdown(null);
         } else {
           const alignment = checkFaceAlignment(detection, videoRef.current);
           setFaceAlignment(alignment);
 
-          if (alignment.isCentered) {
-            setCountdown((prev) => {
-              if (prev === null) return 3;
-              return prev;
-            });
-          } else {
-            setCountdown(null);
-          }
+          if (alignment.isCentered) void performCheckIn();
         }
       } catch {
         // Détection silencieuse
@@ -313,27 +315,7 @@ export default function FaceCheckInPage() {
       isMounted = false;
       clearInterval(interval);
     };
-  }, [cameraActive, cameraModal, isProcessing]);
-
-  // compte à rebours avant capture
-  useEffect(() => {
-    if (countdown === null || cameraModal !== null || isProcessing) return;
-
-    if (countdown > 0) {
-      playBeep(550 + (4 - countdown) * 120, 0.1);
-      const timer = setTimeout(() => {
-        setCountdown((c) => (c !== null ? c - 1 : null));
-      }, 1000);
-      return () => clearTimeout(timer);
-    }
-
-    if (countdown === 0) {
-      setIsFlashing(true);
-      performCheckIn();
-      const flashTimer = setTimeout(() => setIsFlashing(false), 350);
-      return () => clearTimeout(flashTimer);
-    }
-  }, [countdown, cameraModal, isProcessing, performCheckIn]);
+  }, [cameraActive, cameraModal, isProcessing, performCheckIn]);
 
   const reticleClass = `face-reticle ${
     faceAlignment.isCentered ? "aligned" : faceAlignment.reason === "no_face" ? "" : "warning"
@@ -393,43 +375,16 @@ export default function FaceCheckInPage() {
                 {/* Réticule de visée (visible quand aucun modal n'est affiché) */}
                 {cameraModal === null && <div className={reticleClass} />}
 
-                {/* Bulle d'instruction en temps réel */}
                 {cameraModal === null && (
                   <div
-                    className={`face-instruction-pill ${
-                      countdown !== null
-                        ? "aligned"
-                        : faceAlignment.isCentered
-                        ? "aligned"
-                        : faceAlignment.reason === "no_face"
-                        ? ""
-                        : "warning"
-                    }`}
+                    aria-live="polite"
+                    className={`face-instruction-pill ${captureInstruction || faceAlignment.isCentered
+                      ? "aligned"
+                      : faceAlignment.reason === "no_face" ? "" : "warning"}`}
                   >
-                    {countdown !== null ? (
-                      <span>⏳ Ne bougez plus ! Pointage dans {countdown}s...</span>
-                    ) : (
-                      <span>
-                        {faceAlignment.isCentered
-                          ? "✨ "
-                          : faceAlignment.reason === "no_face"
-                          ? "👤 "
-                          : "⚠️ "}
-                        {faceAlignment.message}
-                      </span>
-                    )}
+                    <span>{captureInstruction || faceAlignment.message}</span>
                   </div>
                 )}
-
-                {/* Compte à rebours animé 3s au centre */}
-                {cameraModal === null && countdown !== null && (
-                  <div className="face-countdown-container">
-                    <div className="face-countdown-circle">{countdown}</div>
-                  </div>
-                )}
-
-                {/* Flash visuel lors du déclenchement */}
-                {isFlashing && <div className="camera-flash" />}
 
                 {/* MODAL DE RÉSULTAT DIRECTEMENT DANS LA CAMÉRA */}
                 {cameraModal !== null && (
@@ -628,7 +583,7 @@ export default function FaceCheckInPage() {
                 </>
               ) : cameraModal?.status === "error" ? (
                 <>
-                  <h3>Visage non reconnu</h3>
+                  <h3>{cameraModal.title}</h3>
                   <p>{cameraModal.message}</p>
                 </>
               ) : (

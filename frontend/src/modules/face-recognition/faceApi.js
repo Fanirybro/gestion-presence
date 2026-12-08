@@ -32,11 +32,13 @@ export const faceApi = {
     return res.data;
   },
 
-  // 
-  async checkIn(imageBase64) {
-    const res = await client.post("/check-in", {
-      image: imageBase64,
-    });
+  async startChallenge() {
+    const res = await client.post("/check-in/challenge");
+    return res.data;
+  },
+
+  async checkIn(challengeId, frames) {
+    const res = await client.post("/check-in", { challengeId, frames }, { timeout: 40000 });
     return res.data;
   },
 
@@ -55,11 +57,6 @@ export const faceApi = {
   async deleteFaceProfile(personnelId) {
     const res = await client.delete(`/personnel/${personnelId}`);
     return res.data;
-  },
-
-  // 
-  async recognizeAndCheckIn(imageBase64) {
-    return this.checkIn(imageBase64);
   },
 
   // 

@@ -1,6 +1,7 @@
 import base64
 import os
 import re
+from threading import Lock
 from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
@@ -14,6 +15,7 @@ SFACE_PATH = os.path.join(MODELS_DIR, "face_recognition_sface.onnx")
 
 _detector = None
 _recognizer = None
+_models_lock = Lock()
 
 
 def ensure_ascii_safe_model_path(source_path: str, filename: str) -> str:
@@ -101,37 +103,59 @@ def extract_face_embedding(img: np.ndarray) -> List[float]:
     Détecte le visage et extrait un vecteur biométrique (embedding) de 128 dimensions
     via les modèles de Deep Learning OpenCV YuNet + SFace ONNX.
     """
-    detector, recognizer = get_opencv_models()
-    h, w = img.shape[:2]
-    detector.setInputSize((w, h))
+    embedding, _ = describe_face(img)
+    return embedding
 
-    _, faces = detector.detect(img)
-    if faces is None or len(faces) == 0:
-        raise ValueError("Aucun visage détecté sur l'image.")
 
-    # Pick the face with largest area or highest confidence
-    best_face = None
-    max_area = -1.0
-    for face in faces:
-        bbox = face[0:4]
-        area = float(bbox[2] * bbox[3])
-        if area > max_area:
-            max_area = area
-            best_face = face
+def describe_face(img: np.ndarray, require_single: bool = False) -> Tuple[List[float], float]:
+    """Renvoie le vecteur du visage et la position du nez le long de l'axe des yeux."""
+    with _models_lock:
+        detector, recognizer = get_opencv_models()
+        h, w = img.shape[:2]
+        detector.setInputSize((w, h))
+        _, faces = detector.detect(img)
+        if faces is None or len(faces) == 0:
+            raise ValueError("Aucun visage détecté sur l'image.")
+        if require_single and len(faces) != 1:
+            raise ValueError("Un seul visage doit être visible pendant le pointage.")
 
-    if best_face is None:
-        raise ValueError("Aucun visage valide trouvé.")
+        face = max(faces, key=lambda item: item[2] * item[3])
+        feature = recognizer.feature(recognizer.alignCrop(img, face))
 
-    # Align & crop face according to 5 facial landmarks
-    aligned_face = recognizer.alignCrop(img, best_face)
-    feature = recognizer.feature(aligned_face)
-
-    # Normalize L2
     norm = np.linalg.norm(feature)
     if norm > 0:
         feature = feature / norm
 
-    return feature.flatten().tolist()
+    eye_a, eye_b = sorted((face[4:6], face[6:8]), key=lambda eye: eye[0])
+    axis = eye_b - eye_a
+    squared_eye_distance = float(np.dot(axis, axis))
+    if squared_eye_distance < 1:
+        raise ValueError("Éloignement ou orientation du visage non exploitable.")
+    eye_center = (eye_a + eye_b) / 2
+    nose_position = float(np.dot(face[8:10] - eye_center, axis) / squared_eye_distance)
+    return feature.flatten().tolist(), nose_position
+
+
+def verify_head_turn(frames: List[str], direction: str) -> List[float]:
+    """Exige un départ de face suivi de deux captures dans la direction demandée."""
+    baseline, start_pose = describe_face(decode_base64_image(frames[0]), require_single=True)
+    if abs(start_pose) > 0.22:
+        raise ValueError("Regardez la caméra de face avant de tourner la tête.")
+
+    # Images non inversées : la gauche de l'agent est à droite dans l'image.
+    sign = 1 if direction == "left" else -1
+    consecutive = 0
+    for frame in frames[1:]:
+        embedding, pose = describe_face(decode_base64_image(frame), require_single=True)
+        if cosine_similarity(baseline, embedding) < 0.55:
+            raise ValueError("Gardez le même visage dans le cadre pendant le mouvement.")
+        turned = sign * (pose - start_pose) >= 0.25 and sign * pose >= 0.20
+        consecutive = consecutive + 1 if turned else 0
+        if consecutive >= 2:
+            return baseline
+
+    raise ValueError("Mouvement non validé. Tournez la tête dans la direction indiquée.")
+
 
 
 def cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:

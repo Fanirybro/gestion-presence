@@ -1,3 +1,4 @@
+import { consumeFaceChallenge, issueFaceChallenge } from "./face.challenge.js";
 import { FaceService } from "./face.service.js";
 import { normalizeDivisionId } from "../../utils/divisionAccess.js";
 
@@ -22,16 +23,28 @@ export async function enrollFace(req, res, next) {
   }
 }
 
+export async function startFaceChallenge(req, res, next) {
+  try {
+    return res.status(201).json(await issueFaceChallenge(req));
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function checkInFace(req, res, next) {
   try {
-    const { image } = req.body || {};
-    const orgId = req.user.organisation_id;
-
-    if (!image || typeof image !== "string") {
-      return res.status(400).json({ message: "L'image Base64 capturée par la borne est obligatoire." });
+    const { challengeId, frames } = req.body || {};
+    if (typeof challengeId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(challengeId)
+      || !Array.isArray(frames) || frames.length !== 8
+      || frames.some(frame => typeof frame !== "string" || frame.length > 200_000 || !frame.startsWith("data:image/jpeg;base64,"))) {
+      return res.status(400).json({ message: "Une consigne et huit captures JPEG sont requises." });
     }
 
-    const result = await FaceService.checkIn(image, { organisationId: orgId, actor: req.user });
+    const direction = await consumeFaceChallenge(req, challengeId);
+    const result = await FaceService.checkIn(frames, direction, {
+      organisationId: req.user.organisation_id,
+      actor: req.user,
+    });
     return res.status(200).json(result);
   } catch (error) {
     next(error);

@@ -1,5 +1,5 @@
 import os
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, List, Literal, Optional
 from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -9,6 +9,7 @@ from utils import (
     decode_base64_image,
     extract_face_embedding,
     verify_face_match,
+    verify_head_turn,
 )
 
 app = FastAPI(
@@ -38,7 +39,8 @@ class EnrollRequest(BaseModel):
 
 
 class VerifyRequest(BaseModel):
-    image: str = Field(..., description="Image encodée en base64")
+    frames: List[Annotated[str, Field(max_length=200_000)]] = Field(min_length=8, max_length=8)
+    direction: Literal["left", "right"]
     known_faces: List[KnownFaceItem] = Field(..., description="Liste des profils enregistrés")
     threshold: Optional[float] = Field(0.55, description="Seuil minimal de similarité cosinique")
 
@@ -85,14 +87,10 @@ def enroll_face(req: EnrollRequest):
 @app.post("/verify")
 def verify_face(req: VerifyRequest):
     """
-    1. Reçoit l'image en direct + la liste des known_faces.
-    2. Extrait l'embedding du visage présent sur l'image.
-    3. Compare avec les profils connus via similarité cosinique.
-    4. Renvoie { match: True, user_id: ..., confidence: ... } ou { match: False }.
+    Valide le mouvement demandé, puis compare le visage de départ aux profils.
     """
     try:
-        img = decode_base64_image(req.image)
-        live_embedding = extract_face_embedding(img)
+        live_embedding = verify_head_turn(req.frames, req.direction)
 
         # Convert known faces Pydantic models to dicts
         known_faces_data = [item.model_dump() for item in req.known_faces]
@@ -102,11 +100,12 @@ def verify_face(req: VerifyRequest):
             known_faces=known_faces_data,
             threshold=req.threshold or 0.55,
         )
-        return result
+        return {**result, "liveness_verified": True}
     except ValueError as ve:
         # Visage absent ou image non traitable
         return {
             "match": False,
+            "liveness_verified": False,
             "message": str(ve),
             "confidence": 0.0,
         }

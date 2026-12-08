@@ -263,4 +263,16 @@ $$;
 CREATE TRIGGER validate_birth_date BEFORE INSERT OR UPDATE OF date_naissance, organisation_id ON personnel
 FOR EACH ROW EXECUTE FUNCTION validate_birth_date();
 
+CREATE TABLE IF NOT EXISTS defis_vivacite_faciale (
+    empreinte_session TEXT PRIMARY KEY,
+    identifiant_defi UUID NOT NULL,
+    sens_rotation TEXT NOT NULL CHECK (sens_rotation IN ('left', 'right')),
+    expire_le TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS defis_vivacite_faciale_expiration_idx
+    ON defis_vivacite_faciale (expire_le);
+
+ALTER TABLE defis_vivacite_faciale ENABLE ROW LEVEL SECURITY;
+
 COMMIT;

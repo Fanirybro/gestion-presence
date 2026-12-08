@@ -132,11 +132,7 @@ export class FaceService {
   }
 
   // Pointage par scan facial
-  static async checkIn(imageBase64, { organisationId, actor }) {
-    if (!imageBase64 || typeof imageBase64 !== "string") {
-      throw Object.assign(new Error("Une image au format base64 est requise."), { status: 400 });
-    }
-
+  static async checkIn(frames, direction, { organisationId, actor }) {
     assertOperationalScope(actor);
     const params = [organisationId];
     const scope = applyDivisionFilter(actor, params);
@@ -166,7 +162,8 @@ export class FaceService {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          image: imageBase64,
+          frames,
+          direction,
           known_faces,
           threshold: 0.55,
         }),
@@ -191,9 +188,10 @@ export class FaceService {
       throw Object.assign(new Error(msg), { status: aiResponse.status });
     }
 
-    if (!verifyResult.match) {
+    if (verifyResult.liveness_verified !== true || verifyResult.match !== true) {
       return {
         match: false,
+        livenessRejected: verifyResult.liveness_verified !== true,
         confidence: verifyResult.confidence || 0,
         message: verifyResult.message || "Visage non reconnu ou confiance insuffisante.",
       };
