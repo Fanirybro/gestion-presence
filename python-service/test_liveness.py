@@ -55,7 +55,15 @@ class HeadTurnTest(unittest.TestCase):
     def test_rejects_identity_change(self):
         embeddings = [[1.0, 0.0]] * 3 + [[0.0, 1.0]] * 5
         with self.assertRaisesRegex(ValueError, "même visage"):
-            self.check_sequence([0, 0.1, 0.2, 0.32, 0.35, 0.35, 0.35, 0.35], "left", embeddings)
+            self.check_sequence([0, 0.1, 0.2, 0.1, 0.35, 0.35, 0.35, 0.35], "left", embeddings)
+
+    def test_unreliable_face_in_requested_direction_prompts_smaller_turn(self):
+        embeddings = [[1.0, 0.0]] * 3 + [[0.0, 1.0]] * 5
+        for direction, sign in (("left", 1), ("right", -1)):
+            with self.subTest(direction=direction):
+                poses = [sign * value for value in (0, 0.1, 0.2, 0.6, 0.65, 0.65, 0.65, 0.65)]
+                with self.assertRaisesRegex(ValueError, "Tournez moins la tête"):
+                    self.check_sequence(poses, direction, embeddings)
 
 
 if __name__ == "__main__":

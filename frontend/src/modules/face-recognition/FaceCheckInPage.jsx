@@ -328,7 +328,7 @@ export default function FaceCheckInPage() {
   const isTurning = captureStep?.phase === "turn";
   const turnLeft = captureStep?.direction === "left";
   const TurnArrow = turnLeft ? ArrowLeft : ArrowRight;
-  const rotationLabel = turnLeft ? "Tournez à gauche" : "Tournez à droite";
+  const rotationLabel = turnLeft ? "Tournez un peu à gauche" : "Tournez un peu à droite";
   const cameraStatus = isTurning ? rotationLabel
     : captureStep?.phase === "verify" ? "Vérification…"
     : captureStep?.phase === "prepare" ? "Regardez de face"
@@ -566,7 +566,7 @@ export default function FaceCheckInPage() {
                 <Sparkles size={16} color={isProcessing ? "#1e6b52" : "#7d8b84"} />
                 <span>
                   {isProcessing
-                    ? isTurning ? "Gardez la tête tournée jusqu’à la fin de la capture." : cameraStatus
+                    ? isTurning ? "Gardez les deux yeux visibles jusqu’à la fin de la capture." : cameraStatus
                     : "Positionnez votre visage pour pointer automatiquement"}
                 </span>
               </div>

@@ -167,9 +167,11 @@ def verify_head_turn(frames: List[str], direction: str) -> List[float]:
     consecutive = 0
     for frame in frames[1:]:
         embedding, pose = describe_face(decode_base64_image(frame), require_single=True)
-        if cosine_similarity(baseline, embedding) < 0.55:
-            raise ValueError("Gardez le même visage dans le cadre pendant le mouvement.")
         turned = sign * (pose - start_pose) >= 0.25 and sign * pose >= 0.20
+        if cosine_similarity(baseline, embedding) < 0.55:
+            if turned:
+                raise ValueError("Tournez moins la tête et gardez les deux yeux visibles.")
+            raise ValueError("Gardez le même visage dans le cadre pendant le mouvement.")
         consecutive = consecutive + 1 if turned else 0
         if consecutive >= 2:
             return baseline
