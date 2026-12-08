@@ -17,6 +17,9 @@ import {
   User,
   AlertTriangle,
   X,
+  ArrowLeft,
+  ArrowRight,
+  LoaderCircle,
 } from "lucide-react";
 import { useKioskMode, KioskSwitch, KioskExitModal, KioskClock } from "../../components/kiosk";
 import "./face-recognition.css";
@@ -61,7 +64,7 @@ export default function FaceCheckInPage() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [healthStatus, setHealthStatus] = useState(null);
 
-  const [captureInstruction, setCaptureInstruction] = useState(null);
+  const [captureStep, setCaptureStep] = useState(null);
   const [faceAlignment, setFaceAlignment] = useState({
     isCentered: false,
     reason: "no_face",
@@ -187,7 +190,7 @@ export default function FaceCheckInPage() {
 
     attemptInProgress.current = true;
     setIsProcessing(true);
-    setCaptureInstruction("Regardez la caméra de face.");
+    setCaptureStep({ phase: "prepare" });
     canvas.width = Math.min(video.videoWidth, 640);
     canvas.height = Math.round(video.videoHeight * canvas.width / video.videoWidth);
     const cameraStillActive = () => streamRef.current === stream && video.readyState >= 2;
@@ -200,16 +203,17 @@ export default function FaceCheckInPage() {
       const { challengeId, direction } = await faceApi.startChallenge();
       if (!cameraStillActive()) return;
       const frames = [capture()];
-      const side = direction === "left" ? "gauche" : "droite";
-      setCaptureInstruction(`Tournez légèrement la tête vers votre ${side} et gardez cette position.`);
+      setCaptureStep({ phase: "turn", direction, captured: 0 });
+      playBeep(700);
 
       for (let i = 1; i < 8; i++) {
         await new Promise(resolve => setTimeout(resolve, 400));
         if (!cameraStillActive()) return;
         frames.push(capture());
+        setCaptureStep({ phase: "turn", direction, captured: i });
       }
 
-      setCaptureInstruction("Vérification du mouvement et du visage…");
+      setCaptureStep({ phase: "verify" });
       const res = await faceApi.checkIn(challengeId, frames);
       if (!cameraStillActive()) return;
 
@@ -272,7 +276,7 @@ export default function FaceCheckInPage() {
       setResultCooldown(4);
     } finally {
       attemptInProgress.current = false;
-      setCaptureInstruction(null);
+      setCaptureStep(null);
       setIsProcessing(false);
     }
   }, []);
@@ -320,6 +324,15 @@ export default function FaceCheckInPage() {
   const reticleClass = `face-reticle ${
     faceAlignment.isCentered ? "aligned" : faceAlignment.reason === "no_face" ? "" : "warning"
   }`;
+
+  const isTurning = captureStep?.phase === "turn";
+  const turnLeft = captureStep?.direction === "left";
+  const TurnArrow = turnLeft ? ArrowLeft : ArrowRight;
+  const rotationLabel = turnLeft ? "Tournez à gauche" : "Tournez à droite";
+  const cameraStatus = isTurning ? rotationLabel
+    : captureStep?.phase === "verify" ? "Vérification…"
+    : captureStep?.phase === "prepare" ? "Regardez de face"
+    : faceAlignment.message;
 
   return (
     <>
@@ -376,14 +389,30 @@ export default function FaceCheckInPage() {
                 {cameraModal === null && <div className={reticleClass} />}
 
                 {cameraModal === null && (
-                  <div
-                    aria-live="polite"
-                    className={`face-instruction-pill ${captureInstruction || faceAlignment.isCentered
-                      ? "aligned"
-                      : faceAlignment.reason === "no_face" ? "" : "warning"}`}
-                  >
-                    <span>{captureInstruction || faceAlignment.message}</span>
-                  </div>
+                  <>
+                    {isTurning && (
+                      <div
+                        className={`face-turn-arrow ${turnLeft ? "left" : "right"}`}
+                        aria-hidden="true"
+                      >
+                        <TurnArrow strokeWidth={3} />
+                      </div>
+                    )}
+                    <div className="face-camera-prompt">
+                      <span role="status" className="face-camera-prompt-label">
+                        {captureStep?.phase === "verify" && <LoaderCircle size={18} aria-hidden="true" />}
+                        {cameraStatus}
+                      </span>
+                      {isTurning && (
+                        <progress
+                          className="face-turn-progress"
+                          max={7}
+                          value={captureStep.captured}
+                          aria-label="Progression de la capture"
+                        />
+                      )}
+                    </div>
+                  </>
                 )}
 
                 {/* MODAL DE RÉSULTAT DIRECTEMENT DANS LA CAMÉRA */}
@@ -537,7 +566,7 @@ export default function FaceCheckInPage() {
                 <Sparkles size={16} color={isProcessing ? "#1e6b52" : "#7d8b84"} />
                 <span>
                   {isProcessing
-                    ? "Identification faciale en cours..."
+                    ? isTurning ? "Gardez la tête tournée jusqu’à la fin de la capture." : cameraStatus
                     : "Positionnez votre visage pour pointer automatiquement"}
                 </span>
               </div>
@@ -545,58 +574,60 @@ export default function FaceCheckInPage() {
           </div>
 
           {/* Feedback sous la caméra */}
-          <div className={`face-feedback-card ${cameraModal?.status || "idle"}`}>
-            <div className="avatar-icon">
-              {cameraModal?.status === "success" ? (
-                <CheckCircle2 size={20} />
-              ) : cameraModal?.status === "warning" ? (
-                <AlertTriangle size={20} />
-              ) : cameraModal?.status === "error" ? (
-                <AlertTriangle size={20} />
-              ) : (
-                <User size={20} />
-              )}
+          {!isProcessing && (
+            <div className={`face-feedback-card ${cameraModal?.status || "idle"}`}>
+              <div className="avatar-icon">
+                {cameraModal?.status === "success" ? (
+                  <CheckCircle2 size={20} />
+                ) : cameraModal?.status === "warning" ? (
+                  <AlertTriangle size={20} />
+                ) : cameraModal?.status === "error" ? (
+                  <AlertTriangle size={20} />
+                ) : (
+                  <User size={20} />
+                )}
+              </div>
+              <div className="face-feedback-text">
+                {cameraModal?.status === "warning" && cameraModal.agent ? (
+                  <>
+                    <h3 style={{ color: "#b45309" }}>
+                      {cameraModal.agent.prenom} {cameraModal.agent.nom}
+                    </h3>
+                    <p>{cameraModal.message}</p>
+                  </>
+                ) : cameraModal?.status === "success" && cameraModal.agent ? (
+                  <>
+                    <h3>
+                      {cameraModal.agent.prenom} {cameraModal.agent.nom}
+                    </h3>
+                    <p>
+                      {cameraModal.type === "ARRIVAL"
+                        ? "Arrivée confirmée"
+                        : "Départ confirmé"}
+                      {cameraModal.confidence
+                        ? ` (Confiance: ${Math.round(
+                            cameraModal.confidence * 100
+                          )}%)`
+                        : ""}
+                    </p>
+                  </>
+                ) : cameraModal?.status === "error" ? (
+                  <>
+                    <h3>{cameraModal.title}</h3>
+                    <p>{cameraModal.message}</p>
+                  </>
+                ) : (
+                  <>
+                    <h3>En attente d'un visage...</h3>
+                    <p>
+                      Placez votre visage dans le repère pour déclencher le
+                      pointage automatique.
+                    </p>
+                  </>
+                )}
+              </div>
             </div>
-            <div className="face-feedback-text">
-              {cameraModal?.status === "warning" && cameraModal.agent ? (
-                <>
-                  <h3 style={{ color: "#b45309" }}>
-                    {cameraModal.agent.prenom} {cameraModal.agent.nom}
-                  </h3>
-                  <p>{cameraModal.message}</p>
-                </>
-              ) : cameraModal?.status === "success" && cameraModal.agent ? (
-                <>
-                  <h3>
-                    {cameraModal.agent.prenom} {cameraModal.agent.nom}
-                  </h3>
-                  <p>
-                    {cameraModal.type === "ARRIVAL"
-                      ? "Arrivée confirmée"
-                      : "Départ confirmé"}
-                    {cameraModal.confidence
-                      ? ` (Confiance: ${Math.round(
-                          cameraModal.confidence * 100
-                        )}%)`
-                      : ""}
-                  </p>
-                </>
-              ) : cameraModal?.status === "error" ? (
-                <>
-                  <h3>{cameraModal.title}</h3>
-                  <p>{cameraModal.message}</p>
-                </>
-              ) : (
-                <>
-                  <h3>En attente d'un visage...</h3>
-                  <p>
-                    Placez votre visage dans le repère pour déclencher le
-                    pointage automatique.
-                  </p>
-                </>
-              )}
-            </div>
-          </div>
+          )}
         </div>
 
         {/* Colonne Droite : Derniers Pointages (masquée en Mode Borne pour confidentialité) */}
