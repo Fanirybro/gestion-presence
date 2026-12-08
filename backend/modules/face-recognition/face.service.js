@@ -223,15 +223,6 @@ export class FaceService {
         return { match: false, confidence, message: "Le pointage par reconnaissance faciale est désactivé pour cette organisation." };
       }
 
-      const { rows: [last] } = await client.query(
-        "SELECT type, horodatage AS timestamp FROM pointages WHERE personnel_id = $1 AND organisation_id = $2 ORDER BY horodatage DESC, id DESC LIMIT 1",
-        [id, organisationId]
-      );
-      if (last && new Date(clock.now) - new Date(last.timestamp) < 30000) {
-        return { match: true, alreadyProcessed: true, type: last.type, confidence, personnel,
-          message: `Pointage déjà enregistré pour ${agent.prenom} ${agent.nom}.` };
-      }
-
       const { rows: schedules } = await client.query(
         `SELECT jour_semaine, periode, fin_jour_suivant, to_char(heure_debut, 'HH24:MI') AS start,
                 to_char(heure_fin, 'HH24:MI') AS end, to_char(heure_limite_absence, 'HH24:MI') AS cutoff,
@@ -250,15 +241,26 @@ export class FaceService {
         date = day.toISOString().slice(0, 10);
       }
 
-      const { rows: [open] } = await client.query(
-        `SELECT id FROM presences_journalieres
+      const { rows: [presence] } = await client.query(
+        `SELECT id, arrivee_at, depart_at FROM presences_journalieres
          WHERE organisation_id = $1 AND personnel_id = $2 AND date_presence = $3 AND periode = $4
-           AND arrivee_at IS NOT NULL AND depart_at IS NULL LIMIT 1`, [organisationId, id, date, slot]
+         FOR UPDATE`, [organisationId, id, date, slot]
       );
-      const type = open ? "DEPARTURE" : "ARRIVAL";
+      if (presence?.depart_at) fail(409, "Vous avez déjà pointé votre arrivée et votre départ pour ce créneau.");
+
+      const { rows: [last] } = await client.query(
+        "SELECT type, horodatage AS timestamp FROM pointages WHERE personnel_id = $1 AND organisation_id = $2 ORDER BY horodatage DESC, id DESC LIMIT 1",
+        [id, organisationId]
+      );
+      if (last && new Date(clock.now) - new Date(last.timestamp) < 30000) {
+        return { match: true, alreadyProcessed: true, type: last.type, confidence, personnel,
+          message: `Pointage déjà enregistré pour ${agent.prenom} ${agent.nom}.` };
+      }
+
+      const type = presence?.arrivee_at ? "DEPARTURE" : "ARRIVAL";
       const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
       const arrivalMinutes = minutes(clock.time) + (previous ? 1440 : 0);
-      if (!open && schedule?.cutoff) {
+      if (type === "ARRIVAL" && schedule?.cutoff) {
         const cutoff = minutes(schedule.cutoff) + (schedule.fin_jour_suivant && schedule.cutoff < schedule.start ? 1440 : 0);
         if (arrivalMinutes > cutoff) {
           return { match: true, rejected: true, confidence, personnel, cutoff: schedule.cutoff, slot: slot.toLowerCase(),
@@ -272,9 +274,9 @@ export class FaceService {
          RETURNING id, organisation_id, personnel_id, type, horodatage AS timestamp, confidence, source`,
         [organisationId, id, type, confidence]
       );
-      if (open) {
+      if (type === "DEPARTURE") {
         await client.query("UPDATE presences_journalieres SET depart_at = $3, updated_at = now() WHERE organisation_id = $1 AND id = $2",
-          [organisationId, open.id, clock.now]);
+          [organisationId, presence.id, clock.now]);
       } else {
         const { rows: [stale] } = await client.query(
           `SELECT id FROM presences_journalieres

@@ -19,6 +19,7 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
   let failDailySummary = false;
   let livenessVerified = true;
   const challenges = new Map();
+  let presence, events, now;
   t.beforeEach(() => {
     actor.permissions = { agents: true, face_enroll: true, kiosk: true };
     actor.managed_division_ids = ["4"];
@@ -27,6 +28,9 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     moveAfterInference = false;
     failDailySummary = false;
     livenessVerified = true;
+    presence = null;
+    events = [];
+    now = "2026-12-07T06:00:00Z";
     challenges.clear();
     people[0].division_id = "4";
   });
@@ -68,19 +72,26 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     }
     if (sql.startsWith("SELECT id FROM face_profiles")) return { rowCount: 1 };
     if (sql.includes("FROM pointages pt")) return { rows: allowedPeople(values[1], values[2]) };
-    if (sql.includes("FROM pointages WHERE personnel_id")) return { rows: [] };
+    if (sql.includes("FROM pointages WHERE personnel_id")) return { rows: events.slice(-1) };
     if (sql.includes("FROM organisations WHERE id") && sql.includes("pointage_facial")) {
-      return { rows: [{ now: "2026-12-07T06:00:00Z", date: "2026-12-07", time: "09:00", day: 1, pointage_facial: true }] };
+      return { rows: [{ now, date: "2026-12-07", time: "09:00", day: 1, pointage_facial: true }] };
     }
     if (sql.includes("FROM horaires_travail")) return { rows: [] };
+    if (sql.includes("SELECT id, arrivee_at, depart_at FROM presences_journalieres")) return { rows: presence ? [presence] : [] };
     if (sql.includes("SELECT id FROM presences_journalieres")) return { rows: [] };
     if (sql.includes("INSERT INTO pointages")) {
       writes.push(sql);
+      events.push({ timestamp: now, type: values[2] });
       return { rows: [{ id: "80", personnel_id: values[1] }] };
     }
     if (sql.includes("INSERT INTO presences_journalieres")) {
       if (failDailySummary) throw new Error("Échec de la synthèse");
+      presence = { id: "1", arrivee_at: values[4], depart_at: null };
       writes.push(sql);
+      return { rows: [] };
+    }
+    if (sql.startsWith("UPDATE presences_journalieres SET depart_at")) {
+      presence.depart_at = values[2];
       return { rows: [] };
     }
     throw new Error(`Requête inattendue : ${sql}`);
@@ -185,6 +196,23 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     assert.equal((await request("/check-in", "POST", { challengeId, frames })).status, 409);
     assert.equal(aiCalls.length, 1);
     assert.deepEqual(writes, []);
+  });
+  await t.test("un créneau facial clôturé refuse les scans suivants sans écriture", async () => {
+    const scan = async () => {
+      const { challengeId } = await newChallenge();
+      return request("/check-in", "POST", { challengeId, frames });
+    };
+    assert.equal((await (await scan()).json()).type, "ARRIVAL");
+    now = "2026-12-07T06:01:00Z";
+    assert.equal((await (await scan()).json()).type, "DEPARTURE");
+    const before = structuredClone(presence);
+    const closed = await scan();
+    assert.equal(closed.status, 409);
+    assert.match((await closed.json()).message, /déjà pointé votre arrivée et votre départ/);
+    now = "2026-12-07T06:05:00Z";
+    assert.equal((await scan()).status, 409);
+    assert.deepEqual(events.map(e => e.type), ["ARRIVAL", "DEPARTURE"]);
+    assert.deepEqual(presence, before);
   });
   await t.test("le pointage et sa synthèse font partie de la même transaction", async () => {
     failDailySummary = true;

@@ -46,9 +46,10 @@ test("badges : génération, réimpression et pointage HTTP", async t => {
     if (sql.startsWith("SELECT CURRENT_TIMESTAMP")) return { rows: [now] };
     if (sql.startsWith("SELECT type, horodatage FROM pointages")) return { rows: state.events.slice(-1) };
     if (sql.includes("FROM horaires_travail")) return { rows: scheduleRows };
-    if (sql.startsWith("INSERT INTO presences_journalieres")) { state.summary = { id: "1", values }; return { rows: [] }; }
+    if (sql.startsWith("INSERT INTO presences_journalieres")) { state.summary = { id: "1", values, arrivee_at: values[4] }; return { rows: [] }; }
+    if (sql.startsWith("SELECT id, arrivee_at, depart_at FROM presences_journalieres")) return { rows: state.summary ? [state.summary] : [] };
     if (sql.startsWith("SELECT id FROM presences_journalieres")) return { rows: state.summary ? [state.summary] : [] };
-    if (sql.startsWith("UPDATE presences_journalieres")) { state.summary.departure = values[2]; return { rows: [] }; }
+    if (sql.startsWith("UPDATE presences_journalieres")) { state.summary.depart_at = values[2]; return { rows: [] }; }
     if (sql.startsWith("INSERT INTO pointages")) {
       if (failEvent) throw new Error("pointage unavailable");
       state.events.push({ personnel_id: values[1], type: values[3], horodatage: values[4], key: values[6] }); return { rows: [] };
@@ -116,7 +117,14 @@ test("badges : génération, réimpression et pointage HTTP", async t => {
     assert.equal((await scan(badge.token)).status, 409);
     now = { ...now, now: "2026-10-08T09:00:00Z", time: "12:00" };
     const departure = await scan(badge.token); assert.equal(departure.status, 200); assert.equal((await departure.json()).type, "DEPARTURE");
-    assert.equal(state.events.length, 2); assert.equal(state.summary.departure, now.now);
+    assert.equal(state.events.length, 2); assert.equal(state.summary.depart_at, now.now);
+    const before = structuredClone(state);
+    const closed = await scan(badge.token);
+    assert.equal(closed.status, 409);
+    assert.match((await closed.json()).message, /déjà pointé votre arrivée et votre départ/);
+    now = { ...now, now: "2026-10-08T09:02:00Z", time: "12:02" };
+    assert.equal((await scan(badge.token)).status, 409);
+    assert.deepEqual(state, before);
   });
   await t.test("code altéré et corps invalide refusés", async () => {
     const badge = await issue(); const altered = badge.token.slice(0, -1) + (badge.token.endsWith("0") ? "1" : "0");

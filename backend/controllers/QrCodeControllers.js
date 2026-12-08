@@ -120,9 +120,6 @@ export const scanBadge = controller(async (req, client) => {
     extract(dow FROM CURRENT_TIMESTAMP AT TIME ZONE fuseau_horaire)::int AS day,
     pointage_qr FROM organisations WHERE id = $1`, [org])).rows[0];
   if (clock && clock.pointage_qr === false) fail(403, "Le pointage par QR code est désactivé pour votre organisation.");
-  const latest = (await client.query("SELECT type, horodatage FROM pointages WHERE organisation_id = $1 AND personnel_id = $2 ORDER BY horodatage DESC, id DESC LIMIT 1", [org, badge.personnel_id])).rows[0];
-  if (latest && new Date(clock.now) - new Date(latest.horodatage) < 60000) fail(409, "Pointage déjà reçu. Patientez une minute avant le prochain scan.");
-
   const schedules = (await client.query(`SELECT jour_semaine, periode, fin_jour_suivant, to_char(heure_debut, 'HH24:MI') AS start,
     to_char(heure_fin, 'HH24:MI') AS end, to_char(heure_limite_absence, 'HH24:MI') AS cutoff,
     tolerance_retard_minutes AS tolerance FROM horaires_travail
@@ -135,18 +132,17 @@ export const scanBadge = controller(async (req, client) => {
   if (previous) { const day = new Date(`${date}T12:00:00Z`); day.setUTCDate(day.getUTCDate() - 1); date = day.toISOString().slice(0, 10); }
   const currentSlot = schedule?.periode || "MATIN";
 
-  // Vérifier si pour le créneau courant l'agent a déjà une arrivée ouverte (sans départ)
-  const currentOpen = (await client.query(
-    `SELECT id FROM presences_journalieres 
+  const { rows: [presence] } = await client.query(
+    `SELECT id, arrivee_at, depart_at FROM presences_journalieres
      WHERE organisation_id = $1 AND personnel_id = $2 AND date_presence = $3 AND periode = $4
-       AND arrivee_at IS NOT NULL AND depart_at IS NULL 
-     LIMIT 1 FOR UPDATE`,
-    [org, badge.personnel_id, date, currentSlot]
-  )).rows[0];
+     FOR UPDATE`, [org, badge.personnel_id, date, currentSlot]
+  );
+  if (presence?.depart_at) fail(409, "Vous avez déjà pointé votre arrivée et votre départ pour ce créneau.");
 
-  // Si le créneau en cours a déjà une arrivée ouverte, ce scan est son DÉPART.
-  // Sinon (nouvelle journée ou nouveau créneau), c'est une ARRIVÉE pour ce créneau !
-  const type = currentOpen ? "DEPARTURE" : "ARRIVAL";
+  const latest = (await client.query("SELECT type, horodatage FROM pointages WHERE organisation_id = $1 AND personnel_id = $2 ORDER BY horodatage DESC, id DESC LIMIT 1", [org, badge.personnel_id])).rows[0];
+  if (latest && new Date(clock.now) - new Date(latest.horodatage) < 60000) fail(409, "Pointage déjà reçu. Patientez une minute avant le prochain scan.");
+
+  const type = presence?.arrivee_at ? "DEPARTURE" : "ARRIVAL";
 
   if (type === "ARRIVAL") {
     if (!schedule) fail(409, "Aucun créneau travaillé pour cette arrivée.");
@@ -179,12 +175,12 @@ export const scanBadge = controller(async (req, client) => {
     const late = Math.max(0, minutes(clock.time) + (previous ? 1440 : 0) - minutes(schedule.start) - schedule.tolerance);
     await client.query(`INSERT INTO presences_journalieres (organisation_id, personnel_id, date_presence, periode, arrivee_at, statut, retard_minutes, source)
       VALUES ($1, $2, $3, $4, $5, $6, $7, 'QR_SCAN') ON CONFLICT (organisation_id, personnel_id, date_presence, periode) DO UPDATE SET
-      arrivee_at = coalesce(presences_journalieres.arrivee_at, EXCLUDED.arrivee_at), depart_at = NULL,
+      arrivee_at = coalesce(presences_journalieres.arrivee_at, EXCLUDED.arrivee_at),
       statut = CASE WHEN presences_journalieres.arrivee_at IS NULL THEN EXCLUDED.statut ELSE presences_journalieres.statut END,
       retard_minutes = CASE WHEN presences_journalieres.arrivee_at IS NULL THEN EXCLUDED.retard_minutes ELSE presences_journalieres.retard_minutes END,
       source = 'QR_SCAN', updated_at = now()`, [org, badge.personnel_id, date, currentSlot, clock.now, late ? "LATE" : "PRESENT", late]);
   } else {
-    await client.query("UPDATE presences_journalieres SET depart_at = $3, updated_at = now() WHERE organisation_id = $1 AND id = $2", [org, currentOpen.id, clock.now]);
+    await client.query("UPDATE presences_journalieres SET depart_at = $3, updated_at = now() WHERE organisation_id = $1 AND id = $2", [org, presence.id, clock.now]);
   }
   await client.query(`INSERT INTO pointages (organisation_id, personnel_id, badge_id, type, horodatage, source, saisi_par, cle_idempotence)
     VALUES ($1, $2, $3, $4, $5, 'QR_SCAN', $6, $7)`, [org, badge.personnel_id, badge.id, type, clock.now, req.session.userId, input.cle_idempotence]);

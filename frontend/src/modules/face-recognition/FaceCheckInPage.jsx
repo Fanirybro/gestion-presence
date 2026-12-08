@@ -269,7 +269,7 @@ export default function FaceCheckInPage() {
       playBeep(250, 0.35);
       setCameraModal({
         status: "error",
-        title: "Erreur de Pointage",
+        title: err.response?.status === 409 ? "Pointage refusé" : "Erreur de pointage",
         agent: null,
         message: err.response?.data?.message || err.message || "Erreur de communication avec le serveur.",
       });
