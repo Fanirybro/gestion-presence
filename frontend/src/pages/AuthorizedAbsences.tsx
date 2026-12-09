@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
 import {
@@ -20,7 +20,7 @@ import {
   authorizedAbsences,
   type AuthorizedAbsence,
 } from "../services/authorizedAbsences";
-import { dateLabel, fullName, today } from "../utils";
+import { dateLabel, fullName, nowTime, today } from "../utils";
 import { RowActionsMenu } from "../components/RowActionsMenu";
 import { hasPermission, isSuperAdmin } from "../types";
 import "./authorizedAbsences.css";
@@ -36,7 +36,7 @@ const period = (r: AuthorizedAbsence) =>
     : `${dateLabel(r.start)} — ${dateLabel(r.end)}`;
 
 export default function AuthorizedAbsences() {
-  const { db, notify, user } = useApp();
+  const { db, notify, organisation, user } = useApp();
   const canManage = hasPermission(user, "leaves");
   const client = useQueryClient();
   const query = useQuery({
@@ -57,6 +57,14 @@ export default function AuthorizedAbsences() {
   const [cancelling, setCancelling] = useState<AuthorizedAbsence | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const timeZone = organisation?.fuseau_horaire || "Indian/Antananarivo";
+  const currentDate = today(now, timeZone);
+  const currentTime = nowTime(now, timeZone);
   const invalidPeriod = Boolean(
     filters.start && filters.end && filters.end < filters.start,
   );
@@ -310,6 +318,20 @@ export default function AuthorizedAbsences() {
             rowKeys={rows.map((r) => r.id)}
             rows={rows.map((r) => {
               const agent = db.agents.find((a) => a.id === r.agentId);
+              const expired =
+                !r.cancelled &&
+                r.type !== "MISSION" &&
+                (r.end < currentDate ||
+                  (r.type === "PERMISSION" &&
+                    r.end === currentDate &&
+                    r.to !== null &&
+                    r.to <= currentTime));
+              const badgeClass = expired
+                ? "absence-expired"
+                : r.type === "LEAVE" ? "present" : r.type === "MISSION" ? "late" : "justified";
+              const badgeLabel = expired
+                ? (r.type === "LEAVE" ? "Congé expiré" : "Permission expirée")
+                : label(r);
               return [
                 agent ? (
                   <Person key="person" agent={agent} />
@@ -318,7 +340,7 @@ export default function AuthorizedAbsences() {
                 ),
                 <div key="type" className="absence-type">
                   <span
-                    className={`badge ${r.type === "LEAVE" ? "present" : r.type === "MISSION" ? "late" : "justified"}`}
+                    className={`badge ${badgeClass}`}
                   >
                     {r.type === "LEAVE" ? (
                       <CalendarDays size={16} />
@@ -327,7 +349,7 @@ export default function AuthorizedAbsences() {
                     ) : (
                       <Clock3 size={16} />
                     )}
-                    {label(r)}
+                    {badgeLabel}
                   </span>
                   {r.cancelled && (
                     <strong className="absence-cancelled">

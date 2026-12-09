@@ -21,6 +21,10 @@
   gap: 8px;
   justify-items: start;
 }
+.absence-type .badge.absence-expired {
+  color: #942f40;
+  background: #fce9ec;
+}
 .absence-cancelled {
   color: #893345;
   font-size: 14px;

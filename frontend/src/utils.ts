@@ -1,18 +1,18 @@
 import type { Agent, Status } from "./types";
-export const today = () =>
+export const today = (now = new Date(), timeZone = "Indian/Antananarivo") =>
   new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Indian/Antananarivo",
+    timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date());
-export const nowTime = () =>
+  }).format(now);
+export const nowTime = (now = new Date(), timeZone = "Indian/Antananarivo") =>
   new Intl.DateTimeFormat("fr-FR", {
-    timeZone: "Indian/Antananarivo",
+    timeZone,
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
-  }).format(new Date());
+  }).format(now);
 export const dateLabel = (date: string, long = false) =>
   new Intl.DateTimeFormat("fr-FR", {
     dateStyle: long ? "full" : "medium",
