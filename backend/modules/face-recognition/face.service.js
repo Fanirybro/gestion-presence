@@ -35,9 +35,13 @@ async function findPersonnel(db, targetId, orgId, actor, activeOnly = false) {
   return target;
 }
 
-function getPythonServiceUrl() {
-  let url = process.env.PYTHON_SERVICE_URL || "http://127.0.0.1:8000";
-  url = url.trim();
+export function getPythonServiceUrl(env = process.env) {
+  let url = env.PYTHON_SERVICE_URL?.trim();
+  if (env.VERCEL_ENV === "preview" &&
+      (!url || /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1)(?::\d+)?\/?$/i.test(url))) {
+    return "https://presence-python-ai.onrender.com";
+  }
+  if (!url) return "http://127.0.0.1:8000";
   if (!url.startsWith("http://") && !url.startsWith("https://")) {
     url = `https://${url}`;
   }
@@ -54,7 +58,7 @@ export class FaceService {
       });
       if (!response.ok) return { online: false, status: response.status, url: baseUrl };
       const data = await response.json();
-      return { online: true, ...data, url: baseUrl };
+      return { online: true, ...data, passiveReady: data.passive_model === "MiniFASNetV1SE" };
     } catch (error) {
       console.warn(`Health check échoué vers ${baseUrl}:`, error.message);
       return { online: false, error: error.message, url: baseUrl };
@@ -93,7 +97,7 @@ export class FaceService {
         new Error(
           isTimeout
             ? "Le service biométrique met du temps à répondre. Réessayez dans un instant."
-            : `Le service biométrique est injoignable (${baseUrl}) : ${fetchErr.message}`
+            : "Le service biométrique est injoignable. Réessayez dans un instant."
         ),
         { status: 503 }
       );
@@ -175,12 +179,15 @@ export class FaceService {
         new Error(
           isTimeout
             ? "Le service biométrique met du temps à répondre. Réessayez dans un instant."
-            : `Le service biométrique est injoignable (${baseUrl}) : ${fetchErr.message}`
+            : "Le service biométrique est injoignable. Réessayez dans un instant."
         ),
         { status: 503 }
       );
     }
 
+    if (aiResponse.status === 404 || aiResponse.status === 405) {
+      fail(503, "Pointage facial indisponible. Le serveur biométrique doit être mis à jour pour MiniFASNetV1SE.");
+    }
     const verifyResult = await aiResponse.json().catch(() => ({}));
     if (!aiResponse.ok) {
       const msg = verifyResult.detail || verifyResult.message || "Erreur de vérification biométrique.";

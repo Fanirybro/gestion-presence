@@ -339,17 +339,17 @@ export default function FaceCheckInPage() {
           <>
             <div
               className={`face-status-pill ${
-                healthStatus?.pythonService?.online ? "online" : "offline"
+                healthStatus?.pythonService?.passiveReady ? "online" : "offline"
               }`}
               title={
                 healthStatus?.pythonService?.online
-                  ? `Service actif : ${healthStatus.pythonService.engine}`
+                  ? healthStatus.pythonService.passiveReady ? "MiniFASNetV1SE" : "Serveur biométrique à mettre à jour"
                   : "Service injoignable"
               }
             >
               <span className="dot" />
               <span>
-                {healthStatus?.pythonService?.online ? "Service actif" : "Hors ligne"}
+                {healthStatus?.pythonService?.passiveReady ? "Service actif" : healthStatus?.pythonService?.online ? "Mise à jour requise" : "Hors ligne"}
               </span>
             </div>
 

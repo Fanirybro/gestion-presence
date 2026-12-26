@@ -61,6 +61,7 @@ def health_check():
         "status": "online",
         "service": "face-recognition-ai",
         "engine": "opencv_yunet_sface",
+        "passive_model": "MiniFASNetV1SE",
     }
 
 

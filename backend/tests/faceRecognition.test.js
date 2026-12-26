@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import pool from "../config/database.js";
+import { getPythonServiceUrl } from "../modules/face-recognition/face.service.js";
 import router from "../modules/face-recognition/face.routes.js";
 
 test("reconnaissance faciale : session, permissions et divisions", async t => {
@@ -17,6 +18,7 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
   let writes = [];
   let moveAfterInference = false;
   let failDailySummary = false;
+  let missingRoute = false;
   let livenessVerified = true;
   const challenges = new Map();
   let presence, events, now;
@@ -104,6 +106,7 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     if (!String(url).startsWith("http://service-biometrique.test/")) return originals.fetch(url, options);
     aiCalls.push({ endpoint: new URL(url).pathname, payload: options?.body ? JSON.parse(options.body) : null });
     if (moveAfterInference) people[0].division_id = "5";
+    if (missingRoute && String(url).endsWith("/verify-passive")) return new Response(null, { status: 404 });
     if (String(url).endsWith("/verify-passive")) return Response.json({ match: true, liveness_verified: livenessVerified, user_id: "1", confidence: 0.9 });
     if (String(url).endsWith("/health")) return Response.json({ status: "ok" });
     return Response.json({ success: true, embedding: [0.1] });
@@ -187,6 +190,16 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     actor.permissions = { face_enroll: true };
     assert.equal((await request("/check-in", "POST", { image: "image-de-test" })).status, 403);
   });
+  await t.test("le service historique ne valide jamais un pointage passif", async () => {
+    missingRoute = true;
+    try {
+      const { challengeId } = await newChallenge();
+      const response = await request("/check-in", "POST", { challengeId, frames });
+      assert.equal(response.status, 503);
+      assert.match((await response.json()).message, /MiniFASNetV1SE/);
+      assert.deepEqual(writes, []);
+    } finally { missingRoute = false; }
+  });
   await t.test("refuse un score facial sans validation de vivacité et consomme le jeton", async () => {
     assert.equal((await request("/check-in", "POST", { image: frames[0] })).status, 400);
     assert.equal(aiCalls.length, 0);
@@ -225,4 +238,12 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     assert.equal((await request("/check-in", "POST", { challengeId, frames })).status, 500);
     assert.equal(writes.at(-1), "ROLLBACK");
   });
+});
+
+test("adresse Render pour la prévisualisation et priorité à la configuration explicite", () => {
+  const preview = { VERCEL_ENV: "preview" };
+  assert.equal(getPythonServiceUrl(preview), "https://presence-python-ai.onrender.com");
+  assert.equal(getPythonServiceUrl({...preview, PYTHON_SERVICE_URL: "http://127.0.0.1:8000"}), getPythonServiceUrl(preview));
+  assert.equal(getPythonServiceUrl({...preview, PYTHON_SERVICE_URL: "https://custom.test/"}), "https://custom.test");
+  assert.equal(getPythonServiceUrl({}), "http://127.0.0.1:8000");
 });

@@ -7,7 +7,7 @@
   "functions": {
     "api/index.js": {
       "includeFiles": "backend/**",
-      "maxDuration": 15
+      "maxDuration": 45
     }
   },
   "rewrites": [
