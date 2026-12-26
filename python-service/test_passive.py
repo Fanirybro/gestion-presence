@@ -18,15 +18,26 @@ class PassiveTest(unittest.TestCase):
             return verify_passive(frames)
 
     def test_accept_three_consistent_frames(self):
-        self.assertEqual(self.sequence([.90, .99, .95]), [1., 0.])
+        self.assertEqual(self.sequence([.80, .80, .80]), [1., 0.])
 
     def test_reject_single_low_or_invalid_score(self):
-        for p in (.02, .89, float("nan")):
+        for p in (.02, .7999):
             with self.assertRaisesRegex(ValueError, "Vivacité"):
                 self.sequence([.99, p, .99])
 
+    def test_media_message_requires_three_low_scores(self):
+        with self.assertRaisesRegex(ValueError, "Photo ou vidéo suspectée"):
+            self.sequence([.02, .20, .01])
+        with self.assertRaisesRegex(ValueError, "Vivacité incertaine"):
+            self.sequence([.02, .201, .01])
+
+    def test_invalid_scores_do_not_imply_media(self):
+        for score in (float("nan"), -1., 1.1):
+            with self.assertRaisesRegex(ValueError, "Analyse impossible"):
+                self.sequence([score] * 3)
+
     def test_reject_identity_change(self):
-        with self.assertRaisesRegex(ValueError, "même visage"):
+        with self.assertRaisesRegex(ValueError, "visage a changé"):
             self.sequence([.99] * 3, [[1., 0.], [1., 0.], [0., 1.]])
 
     def test_reject_duplicate_pixels(self):

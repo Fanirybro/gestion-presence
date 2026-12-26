@@ -10,7 +10,8 @@ from utils import (cosine_similarity, decode_base64_image, get_opencv_models,
                    select_pointage_face, _models_lock)
 
 # Experimental threshold, to calibrate with the actual kiosk camera.
-MIN_LIVE = 0.90
+MIN_LIVE = 0.80
+MAX_SUSPECTED_MEDIA = 0.20
 _net_lock = Lock()
 
 
@@ -60,6 +61,7 @@ def verify_passive(frames):
     if len(frames) != 3:
         raise ValueError("Trois captures sont nécessaires.")
     thumbnails = []
+    scores = []
     baseline = None
     for frame in frames:
         image = decode_base64_image(frame)
@@ -68,15 +70,21 @@ def verify_passive(frames):
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         thumb = cv2.resize(gray, (48, 48), interpolation=cv2.INTER_AREA)
         if any(np.array_equal(thumb, previous) for previous in thumbnails):
-            raise ValueError("Capture figée. Vérifiez la caméra et réessayez.")
+            raise ValueError("Image figée. Relancez la caméra et réessayez.")
         thumbnails.append(thumb)
         embedding, score = inspect_frame(image)
-        if not MIN_LIVE <= score <= 1:
-            raise ValueError("Vivacité non confirmée. Vérifiez l’éclairage et réessayez.")
+        if not 0 <= score <= 1:
+            raise ValueError("Analyse impossible. Relancez le pointage.")
+        scores.append(score)
         if baseline is None:
             baseline = embedding
         elif not cosine_similarity(baseline, embedding) >= 0.55:
-            raise ValueError("Gardez le même visage dans le cadre.")
+            raise ValueError("Le visage a changé pendant la capture. Réessayez seul devant la caméra.")
     if max(cv2.absdiff(thumbnails[0], t).mean() for t in thumbnails[1:]) < 0.25:
-        raise ValueError("Capture figée. Vérifiez la caméra et réessayez.")
+        raise ValueError("Image figée. Relancez la caméra et réessayez.")
+    # Only flag possible media when all three frames agree.
+    if max(scores) <= MAX_SUSPECTED_MEDIA:
+        raise ValueError("Photo ou vidéo suspectée. Présentez votre visage directement à la caméra.")
+    if min(scores) < MIN_LIVE:
+        raise ValueError("Vivacité incertaine. Placez-vous face à la caméra dans un endroit bien éclairé.")
     return baseline

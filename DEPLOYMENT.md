@@ -81,8 +81,9 @@ ne met pas à jour Python. Les anciennes bornes peuvent continuer à utiliser
 `/verify` pendant la transition.
 
 Sur `/kiosk`, le serveur appelle `/verify-passive` avec trois captures JPEG.
-Chaque image doit atteindre 0,90 pour la classe réelle et conserver la même
-identité. Les captures figées sont refusées. La colonne obligatoire
+Chaque image doit atteindre 0,80 pour la classe réelle et conserver la même
+identité. La mention « Photo ou vidéo suspectée » est réservée à trois scores
+inférieurs ou égaux à 0,20. Elle ne permet pas d’identifier un appareil. Les captures figées sont refusées. La colonne obligatoire
 `sens_rotation` conserve une valeur de compatibilité ignorée. Aucun changement
 SQL. La page `/kiosk/test-vivacite` reste indépendante, avec ses propres
 seuils et son détecteur local.

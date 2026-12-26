@@ -252,13 +252,15 @@ export default function FaceCheckInPage() {
         playBeep(300, 0.3);
         setCameraModal({
           status: "error",
-          title: res.livenessRejected ? "Vivacité non confirmée" : "Visage non reconnu",
+          title: res.livenessRejected ? "Pointage refusé" : "Visage non reconnu",
           agent: null,
           message:
             res.message ||
-            "Profil non répertorié. Veuillez vous rapprocher de l'administration pour l'enrôlement.",
+            (res.livenessRejected
+              ? "Vérification impossible. Regardez la caméra et réessayez."
+              : "Aucun profil reconnu. Vérifiez votre enrôlement auprès du responsable."),
         });
-        setResultCooldown(4);
+        setResultCooldown(res.livenessRejected ? 6 : 4);
       }
     } catch (err) {
       if (!cameraStillActive()) return;
