@@ -32,13 +32,8 @@ export const faceApi = {
     return res.data;
   },
 
-  async startChallenge() {
-    const res = await client.post("/check-in/challenge");
-    return res.data;
-  },
-
-  async checkIn(challengeId, frames) {
-    const res = await client.post("/check-in", { challengeId, frames }, { timeout: 40000 });
+  async checkIn(frames) {
+    const res = await client.post("/check-in", { frames }, { timeout: 40000 });
     return res.data;
   },
 

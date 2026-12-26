@@ -20,7 +20,6 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
   let failDailySummary = false;
   let missingRoute = false;
   let livenessVerified = true;
-  const challenges = new Map();
   let presence, events, now, localDay;
   t.beforeEach(() => {
     actor.permissions = { agents: true, face_enroll: true, kiosk: true };
@@ -34,24 +33,11 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     presence = null;
     events = [];
     now = "2026-12-07T06:00:00Z";
-    challenges.clear();
     people[0].division_id = "4";
   });
   const allowedPeople = (org, divisions) => people.filter(p => p.organisation_id === org && p.actif && divisions.includes(p.division_id));
   async function query(sql, values = []) {
     sql = sql.trim();
-    if (sql.startsWith("INSERT INTO defis_vivacite_faciale")) {
-      const [key, id, direction] = values;
-      challenges.set(key, { id, direction });
-      return { rows: [] };
-    }
-    if (sql.startsWith("DELETE FROM defis_vivacite_faciale")) {
-      const [key, id] = values;
-      const challenge = challenges.get(key);
-      if (!challenge || challenge.id !== id) return { rows: [] };
-      challenges.delete(key);
-      return { rows: [challenge] };
-    }
     if (sql.includes("LEFT JOIN LATERAL")) return { rows: [actor] };
     if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) { writes.push(sql); return { rows: [] }; }
     if (sql.startsWith("SELECT id FROM organisations")) return { rows: [{ id: "7" }] };
@@ -136,11 +122,6 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const frames = Array(3).fill("data:image/jpeg;base64,AA==");
-  const newChallenge = async () => {
-    const response = await request("/check-in/challenge", "POST");
-    assert.equal(response.status, 201);
-    return response.json();
-  };
   const enroll = (id, organisation_id) => request("/enroll", "POST", { personnel_id: id, image: "image-de-test", organisation_id });
   await t.test("les opérations privées exigent une session", async () => {
     assert.equal((await request("/enroll", "POST", {}, false)).status, 401);
@@ -181,11 +162,9 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
   });
   await t.test("la permission de borne permet le pointage facial et limite les profils comparés", async () => {
     actor.permissions = { kiosk: true };
-    const challenge = await newChallenge();
-    const response = await request("/check-in", "POST", { challengeId: challenge.challengeId, frames });
+    const response = await request("/check-in", "POST", { frames });
     assert.equal(response.status, 200);
     assert.equal((await response.json()).type, "ARRIVAL");
-    assert.ok(!("direction" in challenge));
     assert.ok(!("direction" in aiCalls[0].payload));
     assert.deepEqual(aiCalls[0].payload.frames, frames);
     assert.deepEqual(aiCalls[0].payload.known_faces.map(face => face.user_id), ["1"]);
@@ -196,25 +175,22 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
   await t.test("le service historique ne valide jamais un pointage passif", async () => {
     missingRoute = true;
     try {
-      const { challengeId } = await newChallenge();
-      const response = await request("/check-in", "POST", { challengeId, frames });
+      const response = await request("/check-in", "POST", { frames });
       assert.equal(response.status, 503);
       assert.match((await response.json()).message, /MiniFASNetV1SE/);
       assert.deepEqual(writes, []);
     } finally { missingRoute = false; }
   });
-  await t.test("refuse un score facial sans validation de vivacité et consomme le jeton", async () => {
+  await t.test("refuse un score facial sans validation de vivacité", async () => {
     assert.equal((await request("/check-in", "POST", { image: frames[0] })).status, 400);
     assert.equal(aiCalls.length, 0);
     assert.equal((await request("/check-in", "POST", {
-      challengeId: "12345678-1234-4123-8123-123456789012", frames: Array(8).fill(frames[0]),
+      frames: Array(8).fill(frames[0]),
     })).status, 400);
     livenessVerified = false;
-    const { challengeId } = await newChallenge();
-    const response = await request("/check-in", "POST", { challengeId, frames });
+    const response = await request("/check-in", "POST", { frames });
     assert.equal(response.status, 200);
     assert.equal((await response.json()).livenessRejected, true);
-    assert.equal((await request("/check-in", "POST", { challengeId, frames })).status, 409);
     assert.equal(aiCalls.length, 1);
     assert.deepEqual(writes, []);
   });
@@ -223,8 +199,7 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     now = "2026-12-26T06:00:00Z";
     for (const existing of [null, { id: "1", arrivee_at: now, depart_at: null }]) {
       presence = existing;
-      const { challengeId } = await newChallenge();
-      const response = await request("/check-in", "POST", { challengeId, frames });
+      const response = await request("/check-in", "POST", { frames });
       assert.equal(response.status, 409);
       assert.match((await response.json()).message, /Jour non travaillé/);
       assert.equal(presence?.depart_at ?? null, null);
@@ -234,8 +209,7 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
   });
   await t.test("un créneau facial clôturé refuse les scans suivants sans écriture", async () => {
     const scan = async () => {
-      const { challengeId } = await newChallenge();
-      return request("/check-in", "POST", { challengeId, frames });
+      return request("/check-in", "POST", { frames });
     };
     assert.equal((await (await scan()).json()).type, "ARRIVAL");
     now = "2026-12-07T06:01:00Z";
@@ -251,8 +225,7 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
   });
   await t.test("le pointage et sa synthèse font partie de la même transaction", async () => {
     failDailySummary = true;
-    const { challengeId } = await newChallenge();
-    assert.equal((await request("/check-in", "POST", { challengeId, frames })).status, 500);
+    assert.equal((await request("/check-in", "POST", { frames })).status, 500);
     assert.equal(writes.at(-1), "ROLLBACK");
   });
 });

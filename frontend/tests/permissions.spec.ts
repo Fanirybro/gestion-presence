@@ -168,11 +168,12 @@ test("borne : recentrage, trois secondes puis caméra masquée jusqu'au résulta
     if (!path.includes("/api/")) return route.fallback();
     if (path.endsWith("/check-in")) {
       calls++;
+      expect(Object.keys(route.request().postDataJSON())).toEqual(["frames"]);
       expect(route.request().postDataJSON().frames).toHaveLength(3);
       await pending;
       return route.fulfill({json:{match:false, livenessRejected:true, message:"Image figée."}});
     }
-    return route.fulfill({json:{challengeId:"test", attendances:[], pythonService:{online:true,passiveReady:true}}});
+    return route.fulfill({json:{ attendances:[], pythonService:{online:true,passiveReady:true}}});
   });
   await page.goto("/kiosk");
   const timer = page.getByRole("timer");

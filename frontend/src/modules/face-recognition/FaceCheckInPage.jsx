@@ -200,9 +200,7 @@ export default function FaceCheckInPage() {
     };
 
     try {
-      const { challengeId } = await faceApi.startChallenge();
       if (!cameraStillActive()) return;
-      // The server may take time to issue its token. Check framing again.
       const detection = await detectSingleFace(video);
       if (!cameraStillActive() || document.hidden || !detection ||
           !checkFaceAlignment(detection, video).isCentered) return;
@@ -216,7 +214,7 @@ export default function FaceCheckInPage() {
       }
 
       setCaptureStep({ phase: "verify" });
-      const res = await faceApi.checkIn(challengeId, frames);
+      const res = await faceApi.checkIn(frames);
       if (!cameraStillActive()) return;
 
       const isRejected = res.rejected === true;
