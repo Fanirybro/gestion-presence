@@ -1,3 +1,5 @@
+import "./liveness-lab.css";
+import { ScanFace, Camera, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import * as face from "@vladmandic/face-api";
 import * as ort from "onnxruntime-web/wasm";
@@ -92,6 +94,8 @@ export default function LivenessLab() {
           const w = v.videoWidth,
             h = v.videoHeight;
           if (w !== frame.width || h !== frame.height) {
+            scores = [];
+            last = undefined;
             frame.width = canvas.width = w;
             frame.height = canvas.height = h;
           }
@@ -183,73 +187,42 @@ export default function LivenessLab() {
     };
   }, [active]);
   return (
-    <section style={{ maxWidth: 780, margin: "24px auto", padding: 16 }}>
-      <h1 style={{ fontSize: 26, fontWeight: 700 }}>
-        Test de vivacité faciale
-      </h1>
-      <p>
-        Analyse locale avec Anti-Spoof-MN3. Aucune image transmise ou
-        enregistrée. Aucun pointage.
-      </p>
-      <div
-        style={{
-          background: "#102a26",
-          color: "white",
-          borderRadius: 18,
-          overflow: "hidden",
-          margin: "20px 0",
-        }}
-      >
-        <div style={{ position: "relative" }}>
-          <video
-            ref={video}
-            muted
-            playsInline
-            style={{ display: "block", width: "100%", transform: "scaleX(-1)" }}
-          />
-          <canvas
-            ref={overlay}
-            style={{
-              position: "absolute",
-              inset: 0,
-              width: "100%",
-              height: "100%",
-              transform: "scaleX(-1)",
-            }}
-          />
-        </div>
-        <div
-          style={{
-            padding: 18,
-            display: "flex",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 8,
-          }}
-        >
-          <strong style={{ color: result.color }}>{result.label}</strong>
+    <section className="mn3-lab">
+      <div className="mn3-stage">
+        <video ref={video} muted playsInline />
+        <canvas ref={overlay} aria-hidden="true" />
+        {!active && <ScanFace size={76} strokeWidth={1.2} aria-hidden="true" />}
+      </div>
+      <div className="mn3-controls">
+        <h1>Test de vivacité faciale</h1>
+        <div className="mn3-result">
+          <strong role="status" style={{ color: result.color }}>
+            {result.label}
+          </strong>
           {result.score && <span>Score de vivacité · {result.score}</span>}
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            if (active) show({ ...neutral, label: "Caméra arrêtée" });
+            start(!active);
+          }}
+        >
+          {active ? <Square size={18} /> : <Camera size={20} />}
+          {active ? "Arrêter la caméra" : "Démarrer le test"}
+        </button>
       </div>
-      <button
-        style={{
-          background: "#155747",
-          color: "white",
-          borderRadius: 10,
-          padding: "12px 20px",
-          cursor: "pointer",
-        }}
-        onClick={() => {
-          if (active) show({ ...neutral, label: "Caméra arrêtée" });
-          start(!active);
-        }}
-      >
-        {active ? "Arrêter la caméra" : "Démarrer le test"}
-      </button>
-      <p style={{ marginTop: 16 }}>
-        Seuils expérimentaux sur trois images. Vert à partir de 80 %, rouge
-        jusqu’à 20 %. En orange, le test ne permet pas de conclure.
-      </p>
+      <div className="mn3-help">
+        <p>
+          Le score est calculé sur trois images. Le cadre passe au vert à partir
+          de 80 % et au rouge jusqu’à 20 %. En orange, le résultat reste
+          incertain.
+        </p>
+        <p>
+          Anti-Spoof-MN3 analyse les images sur cet appareil. Aucune image
+          transmise ou enregistrée. Aucun pointage.
+        </p>
+      </div>
     </section>
   );
 }

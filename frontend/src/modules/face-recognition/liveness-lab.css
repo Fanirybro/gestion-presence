@@ -1,0 +1,88 @@
+.mn3-lab {
+  width: min(100%, 760px);
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.mn3-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: #102a26;
+  color: #97dec2;
+  border-radius: 16px;
+  overflow: hidden;
+  height: min(55svh, 560px);
+}
+.mn3-stage video,
+.mn3-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform: scaleX(-1);
+}
+.mn3-controls {
+  display: grid;
+  gap: 10px;
+  align-content: center;
+}
+.mn3-controls h1 {
+  margin: 0;
+  font-size: clamp(18px, 5vw, 26px);
+  line-height: 1.2;
+  font-weight: 700;
+}
+.mn3-result {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  background: #102a26;
+  color: white;
+  gap: 4px 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  min-height: 66px;
+}
+.mn3-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #155747;
+  color: white;
+  border-radius: 12px;
+  min-height: 50px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mn3-help {
+  grid-column: 1 / -1;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.mn3-help p {
+  margin: 0 0 8px;
+}
+@media (max-width: 600px) {
+  .mn3-stage {
+    height: clamp(180px, calc(100svh - 330px), 56svh);
+  }
+}
+@media (orientation: landscape) and (max-height: 540px) and (min-width: 540px) {
+  .mn3-lab {
+    grid-template-columns: minmax(0, 1.5fr) minmax(200px, 1fr);
+  }
+  .mn3-stage {
+    height: max(190px, calc(100svh - 120px));
+  }
+  .mn3-controls h1 {
+    font-size: 18px;
+  }
+}
