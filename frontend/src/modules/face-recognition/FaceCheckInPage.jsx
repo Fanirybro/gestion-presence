@@ -430,7 +430,7 @@ export default function FaceCheckInPage() {
                   <div className="face-verifying" role="status">
                     <LoaderCircle size={42} aria-hidden="true" />
                     <strong>Vérification en cours…</strong>
-                    <span>Capture terminée. Vous pouvez quitter le cadre.</span>
+                    <span>Veuillez patienter</span>
                   </div>
                 )}
 
