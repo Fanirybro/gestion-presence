@@ -109,3 +109,94 @@ test("les dérogations individuelles conservent l’héritage des autres droits"
   await expect(page.getByText("Autorisations d'accès enregistrées avec succès.")).toBeVisible();
   expect(overrides).toEqual({ agents_manage: true });
 });
+
+test("le test de vivacité exige la permission de borne", async ({ page }) => {
+  await prepare(page, { agents: true });
+  await page.goto("/kiosk/test-vivacite");
+  await expect(page).toHaveURL(/\/403$/);
+});
+
+test("le laboratoire de vivacité attend un démarrage explicite", async ({ page }) => {
+  const paths = await prepare(page, { kiosk: true });
+  await page.goto("/kiosk/test-vivacite");
+  await expect(page.getByRole("button", { name: "Démarrer le test" })).toBeVisible();
+  for (const name of ["Anti-Spoof-MN3", "MiniFASNetV2", "MiniFASNetV1SE"]) {
+    await expect(page.locator(`output[aria-label="${name}"]`)).toHaveText("—");
+  }
+  expect(paths.some(path => path.includes("/face-recognition/"))).toBe(false);
+});
+
+test("le laboratoire garde la caméra et les commandes visibles en portrait et paysage", async ({ page }) => {
+  await prepare(page, { kiosk: true });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/kiosk/test-vivacite");
+  const button = page.getByRole("button", { name: "Démarrer le test" });
+  await expect(button).toBeVisible();
+  await page.waitForTimeout(700);
+  for (const [width,height] of [[390,844],[320,568],[844,390],[667,375]]) {
+    await page.setViewportSize({width,height});
+    await expect(button).toBeInViewport({ratio:0.99});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const video = await page.locator(".mn3-stage video").boundingBox();
+    expect(await page.locator(".mn3-stage canvas").boundingBox()).toEqual(video);
+  }
+});
+
+test("borne : recentrage, trois secondes puis caméra masquée jusqu'au résultat", async ({ page }) => {
+  await prepare(page, { kiosk: true });
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 480;
+      const context = canvas.getContext("2d")!;
+      setInterval(() => context.fillRect(0, 0, 640, 480), 50);
+      return canvas.captureStream(20);
+    };
+  });
+  await page.route("**/faceDetector.js*", route => route.fulfill({
+    contentType: "application/javascript",
+    body: `export async function loadFaceDetectionModels(){}
+      export async function detectSingleFace(){return document.body.dataset.centered === "yes" ? {} : null}
+      export function checkFaceAlignment(){return {isCentered:true,message:"Centré"}}`,
+  }));
+  let calls = 0;
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  await page.route("**/face-recognition/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (!path.includes("/api/")) return route.fallback();
+    if (path.endsWith("/check-in")) {
+      calls++;
+      expect(route.request().postDataJSON().frames).toHaveLength(3);
+      await pending;
+      return route.fulfill({json:{match:false, livenessRejected:true, message:"Image figée."}});
+    }
+    return route.fulfill({json:{challengeId:"test", attendances:[], pythonService:{online:true,passiveReady:true}}});
+  });
+  await page.goto("/kiosk");
+  const timer = page.getByRole("timer");
+  const video = page.locator(".face-camera-viewport video");
+  await expect(video).toBeVisible();
+  const center = (value:string) => page.evaluate(v => {document.body.dataset.centered = v},value);
+  await center("yes");
+  await expect(timer).toHaveText("3");
+  await expect(timer).toHaveText("2");
+  await center("no");
+  await expect(timer).toHaveCount(0);
+  expect(calls).toBe(0);
+  await center("yes");
+  await expect(timer).toHaveText("3");
+  await expect(timer).toHaveText("2");
+  await expect(timer).toHaveText("1");
+  await expect(video).toBeVisible();
+  await expect(page.locator(".face-verifying")).toBeVisible();
+  await expect(video).toBeHidden();
+  await expect.poll(() => calls).toBe(1);
+  await center("no");
+  finish();
+  await expect(page.locator(".kiosk-camera-modal")).toBeVisible();
+  await expect(video).toBeHidden();
+  await expect(video).toBeVisible({timeout:10000});
+  expect(calls).toBe(1);
+});

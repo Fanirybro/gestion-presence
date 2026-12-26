@@ -204,27 +204,6 @@
   100% { transform: translate(-50%, -50%) scale(1.02); }
 }
 
-/* Consigne du pointage facial */
-.face-turn-arrow {
-  position: absolute;
-  top: 50%;
-  width: clamp(44px, 13%, 84px);
-  aspect-ratio: 1;
-  display: grid;
-  place-items: center;
-  transform: translate(-50%, -50%);
-  color: #fff;
-  background: #14634f;
-  border: 2px solid #fff;
-  border-radius: 50%;
-  box-shadow: 0 4px 20px rgb(0 0 0 / 38%);
-  pointer-events: none;
-}
-
-.face-turn-arrow.left { left: 18%; }
-.face-turn-arrow.right { left: 82%; }
-.face-turn-arrow svg { width: 65%; height: 65%; }
-
 .face-camera-prompt {
   position: absolute;
   inset-inline: 10px;
@@ -247,25 +226,6 @@
   font-size: clamp(14px, 2.2vw, 20px);
   font-weight: 700;
   text-align: center;
-}
-
-.face-turn-progress {
-  width: min(42%, 170px);
-  height: 8px;
-  accent-color: #4ade80;
-  border: 0;
-  border-radius: 999px;
-  overflow: hidden;
-  background-color: #122c26;
-}
-
-.face-turn-progress::-webkit-progress-bar { background: #122c26; }
-.face-turn-progress::-webkit-progress-value { background: #4ade80; }
-.face-turn-progress::-moz-progress-bar { background: #4ade80; }
-
-@media (max-width: 480px) {
-  .face-turn-arrow.left { left: 13%; }
-  .face-turn-arrow.right { left: 87%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -842,3 +802,38 @@
   border: 1px solid var(--line, #e5e9e7);
 }
 
+
+.face-countdown {
+  position: absolute;
+  top: 5%;
+  right: 5%;
+  display: grid;
+  place-items: center;
+  width: clamp(52px, 11vw, 80px);
+  aspect-ratio: 1;
+  background: #103e35;
+  color: white;
+  border-radius: 50%;
+  border: 3px solid #6ee7b7;
+  font-size: clamp(30px, 6vw, 46px);
+  font-weight: 700;
+}
+.face-verifying {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  text-align: center;
+  background: #103e35;
+  color: white;
+}
+.face-verifying strong { font-size: clamp(18px, 3vw, 25px); }
+.face-verifying span { color: #d1fae5; font-size: 14px; }
+@media (prefers-reduced-motion: no-preference) {
+  .face-verifying svg { animation: faceVerifySpin 1s linear infinite; }
+}
+@keyframes faceVerifySpin { to { transform: rotate(360deg); } }

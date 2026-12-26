@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import pool from "../config/database.js";
+import { getPythonServiceUrl } from "../modules/face-recognition/face.service.js";
 import router from "../modules/face-recognition/face.routes.js";
 
 test("reconnaissance faciale : session, permissions et divisions", async t => {
@@ -17,9 +18,10 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
   let writes = [];
   let moveAfterInference = false;
   let failDailySummary = false;
+  let missingRoute = false;
   let livenessVerified = true;
   const challenges = new Map();
-  let presence, events, now;
+  let presence, events, now, localDay;
   t.beforeEach(() => {
     actor.permissions = { agents: true, face_enroll: true, kiosk: true };
     actor.managed_division_ids = ["4"];
@@ -28,6 +30,7 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     moveAfterInference = false;
     failDailySummary = false;
     livenessVerified = true;
+    localDay = 1;
     presence = null;
     events = [];
     now = "2026-12-07T06:00:00Z";
@@ -74,9 +77,11 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     if (sql.includes("FROM pointages pt")) return { rows: allowedPeople(values[1], values[2]) };
     if (sql.includes("FROM pointages WHERE personnel_id")) return { rows: events.slice(-1) };
     if (sql.includes("FROM organisations WHERE id") && sql.includes("pointage_facial")) {
-      return { rows: [{ now, date: "2026-12-07", time: "09:00", day: 1, pointage_facial: true }] };
+      return { rows: [{ now, date: now.slice(0, 10), time: "09:00", day: localDay, pointage_facial: true }] };
     }
-    if (sql.includes("FROM horaires_travail")) return { rows: [] };
+    if (sql.includes("FROM horaires_travail")) return { rows: [
+      { jour_semaine: 1, periode: "MATIN", start: "08:00", end: "12:00", cutoff: "10:00", tolerance: 15 }
+    ] };
     if (sql.includes("SELECT id, arrivee_at, depart_at FROM presences_journalieres")) return { rows: presence ? [presence] : [] };
     if (sql.includes("SELECT id FROM presences_journalieres")) return { rows: [] };
     if (sql.includes("INSERT INTO pointages")) {
@@ -104,7 +109,8 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     if (!String(url).startsWith("http://service-biometrique.test/")) return originals.fetch(url, options);
     aiCalls.push({ endpoint: new URL(url).pathname, payload: options?.body ? JSON.parse(options.body) : null });
     if (moveAfterInference) people[0].division_id = "5";
-    if (String(url).endsWith("/verify")) return Response.json({ match: true, liveness_verified: livenessVerified, user_id: "1", confidence: 0.9 });
+    if (missingRoute && String(url).endsWith("/verify-passive")) return new Response(null, { status: 404 });
+    if (String(url).endsWith("/verify-passive")) return Response.json({ match: true, liveness_verified: livenessVerified, user_id: "1", confidence: 0.9 });
     if (String(url).endsWith("/health")) return Response.json({ status: "ok" });
     return Response.json({ success: true, embedding: [0.1] });
   };
@@ -129,7 +135,7 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     headers: { "Content-Type": "application/json", ...(session ? { "x-test-session": "10" } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const frames = Array(8).fill("data:image/jpeg;base64,AA==");
+  const frames = Array(3).fill("data:image/jpeg;base64,AA==");
   const newChallenge = async () => {
     const response = await request("/check-in/challenge", "POST");
     assert.equal(response.status, 201);
@@ -179,15 +185,30 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     const response = await request("/check-in", "POST", { challengeId: challenge.challengeId, frames });
     assert.equal(response.status, 200);
     assert.equal((await response.json()).type, "ARRIVAL");
-    assert.equal(aiCalls[0].payload.direction, challenge.direction);
+    assert.ok(!("direction" in challenge));
+    assert.ok(!("direction" in aiCalls[0].payload));
+    assert.deepEqual(aiCalls[0].payload.frames, frames);
     assert.deepEqual(aiCalls[0].payload.known_faces.map(face => face.user_id), ["1"]);
     assert.equal(writes.at(-1), "COMMIT");
     actor.permissions = { face_enroll: true };
     assert.equal((await request("/check-in", "POST", { image: "image-de-test" })).status, 403);
   });
-  await t.test("refuse un score facial sans validation de vivacité et consomme la consigne", async () => {
+  await t.test("le service historique ne valide jamais un pointage passif", async () => {
+    missingRoute = true;
+    try {
+      const { challengeId } = await newChallenge();
+      const response = await request("/check-in", "POST", { challengeId, frames });
+      assert.equal(response.status, 503);
+      assert.match((await response.json()).message, /MiniFASNetV1SE/);
+      assert.deepEqual(writes, []);
+    } finally { missingRoute = false; }
+  });
+  await t.test("refuse un score facial sans validation de vivacité et consomme le jeton", async () => {
     assert.equal((await request("/check-in", "POST", { image: frames[0] })).status, 400);
     assert.equal(aiCalls.length, 0);
+    assert.equal((await request("/check-in", "POST", {
+      challengeId: "12345678-1234-4123-8123-123456789012", frames: Array(8).fill(frames[0]),
+    })).status, 400);
     livenessVerified = false;
     const { challengeId } = await newChallenge();
     const response = await request("/check-in", "POST", { challengeId, frames });
@@ -196,6 +217,20 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     assert.equal((await request("/check-in", "POST", { challengeId, frames })).status, 409);
     assert.equal(aiCalls.length, 1);
     assert.deepEqual(writes, []);
+  });
+  await t.test("samedi non travaillé : ni arrivée ni départ facial, même avec une arrivée existante", async () => {
+    localDay = 6;
+    now = "2026-12-26T06:00:00Z";
+    for (const existing of [null, { id: "1", arrivee_at: now, depart_at: null }]) {
+      presence = existing;
+      const { challengeId } = await newChallenge();
+      const response = await request("/check-in", "POST", { challengeId, frames });
+      assert.equal(response.status, 409);
+      assert.match((await response.json()).message, /Jour non travaillé/);
+      assert.equal(presence?.depart_at ?? null, null);
+      assert.deepEqual(events, []);
+      assert.equal(writes.at(-1), "ROLLBACK");
+    }
   });
   await t.test("un créneau facial clôturé refuse les scans suivants sans écriture", async () => {
     const scan = async () => {
@@ -220,4 +255,13 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     assert.equal((await request("/check-in", "POST", { challengeId, frames })).status, 500);
     assert.equal(writes.at(-1), "ROLLBACK");
   });
+});
+
+test("adresse Render pour la prévisualisation et priorité à la configuration explicite", () => {
+  const preview = { VERCEL_ENV: "preview" };
+  assert.equal(getPythonServiceUrl({ VERCEL_ENV: "production" }), "https://presence-python-ai.onrender.com");
+  assert.equal(getPythonServiceUrl(preview), "https://presence-python-ai.onrender.com");
+  assert.equal(getPythonServiceUrl({...preview, PYTHON_SERVICE_URL: "http://127.0.0.1:8000"}), getPythonServiceUrl(preview));
+  assert.equal(getPythonServiceUrl({...preview, PYTHON_SERVICE_URL: "https://custom.test/"}), "https://custom.test");
+  assert.equal(getPythonServiceUrl({}), "http://127.0.0.1:8000");
 });

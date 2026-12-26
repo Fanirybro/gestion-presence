@@ -98,3 +98,29 @@ npm.cmd run test:e2e
 Les tests utilisent Microsoft Edge installé sur Windows et un serveur local sur le port 5175. Le serveur est démarré automatiquement par Playwright s'il n'existe pas. Ils vérifient les parcours métier, les rôles, les erreurs caméra et les débordements sur mobile. Les captures sont écrites dans `test-results/` (ignoré par Git). Le test de refus caméra simule l'erreur ; la lecture d'un badge par une caméra physique doit être vérifiée sur l'appareil cible.
 
 `npm.cmd run format` applique le formatage des sources. `npm.cmd run build` produit le dossier `dist/`. L'hébergement doit rediriger les routes du frontend vers `index.html`.
+
+### Laboratoire de vivacité
+
+Après `npm ci`, lancer `npm run dev`, puis ouvrir `/kiosk/test-vivacite`
+avec une session autorisée pour la borne (`kiosk`). Utiliser localhost ou HTTPS.
+Les scripts predev et prebuild téléchargent [Anti-Spoof-MN3](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/anti-spoof-mn3)
+et les [exports ONNX de MiniFASNetV2 et MiniFASNetV1SE](https://github.com/QingHeYang/Silent-Face-Anti-Spoofing-onnx/tree/584d4421d7ac42c59e640796f46e886b0095367a)
+et vérifient les trois empreintes SHA-384. Les fichiers peuvent aussi être placés dans
+`public/models/` avant la compilation avec les noms indiqués dans `prepare-mn3.mjs`.
+
+TinyFaceDetector localise un seul visage sur chaque image. MN3 reçoit le visage
+en RGB normalisé (128 × 128) et renvoie le score réel dans la classe 0.
+MiniFASNetV2 et V1SE reçoivent des cadrages élargis respectivement de 2,7 et
+4 fois dans les limites de l’image, en BGR brut (80 × 80). La classe 1 après
+softmax donne leur score de vivacité. Chaque modèle conserve sa propre moyenne
+sur les trois mêmes images. Les scores ne sont pas calibrés entre modèles.
+Le cadre devient vert si tous atteignent 80 %, rouge si aucun ne dépasse 20 %.
+Il reste orange pendant l’analyse ou en cas de doute.
+
+Cette simulation locale ne valide aucune identité et ne doit jamais autoriser un pointage.
+
+Pour mesurer les erreurs, faire des essais indépendants sur la borne cible
+(visage direct, tirage papier, photo sur écran, vidéo sur écran). Pour chaque
+essai, relever une seule décision après stabilisation, en conservant aussi
+les résultats incertains. Comparer séparément les reproductions classées
+vertes et les présentations réelles classées rouges, sous plusieurs éclairages.

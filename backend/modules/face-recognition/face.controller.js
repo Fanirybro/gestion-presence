@@ -35,13 +35,13 @@ export async function checkInFace(req, res, next) {
   try {
     const { challengeId, frames } = req.body || {};
     if (typeof challengeId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(challengeId)
-      || !Array.isArray(frames) || frames.length !== 8
+      || !Array.isArray(frames) || frames.length !== 3
       || frames.some(frame => typeof frame !== "string" || frame.length > 200_000 || !frame.startsWith("data:image/jpeg;base64,"))) {
-      return res.status(400).json({ message: "Une consigne et huit captures JPEG sont requises." });
+      return res.status(400).json({ message: "Un jeton et trois captures JPEG sont requises." });
     }
 
-    const direction = await consumeFaceChallenge(req, challengeId);
-    const result = await FaceService.checkIn(frames, direction, {
+    await consumeFaceChallenge(req, challengeId);
+    const result = await FaceService.checkIn(frames, {
       organisationId: req.user.organisation_id,
       actor: req.user,
     });

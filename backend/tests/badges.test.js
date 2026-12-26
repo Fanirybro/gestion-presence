@@ -14,7 +14,7 @@ test("badges : génération, réimpression et pointage HTTP", async t => {
     state = { badges: [], events: [], summary: null, personActive: true };
     role = currentRole = "COORDINATOR"; permissions = { scan: true }; managedDivisions = ["4"]; org = "7"; calls = [];
     now = { now: "2026-10-08T05:30:00Z", date: "2026-10-08", day: 4, time: "08:30", pointage_qr: true };
-    scheduleRows = [{ jour_semaine: 4, fin_jour_suivant: false, start: "08:00", end: "12:00", tolerance: 15 }];
+    scheduleRows = [{ jour_semaine: 4, periode: "MATIN", fin_jour_suivant: false, start: "08:00", end: "12:00", tolerance: 15 }];
     failEvent = false;
   }
   reset(); t.beforeEach(reset);
@@ -135,15 +135,26 @@ test("badges : génération, réimpression et pointage HTTP", async t => {
   await t.test("permission révoquée pendant la requête", async () => {
     currentRole = "SECRETARY"; assert.equal((await request("/personnel/2", "POST", {})).status, 403); assert.equal(state.badges.length, 0);
   });
-  await t.test("soir après minuit rattaché au jour de début, départ hors horaires accepté", async () => {
+  await t.test("soir après minuit rattaché au jour de début, refus après la fin sur jour non travaillé", async () => {
     const badge = await issue();
-    scheduleRows = [{ jour_semaine: 4, fin_jour_suivant: true, start: "18:00", end: "02:00", tolerance: 15 }];
+    scheduleRows = [{ jour_semaine: 4, periode: "SOIR", fin_jour_suivant: true, start: "18:00", end: "02:00", tolerance: 15 }];
     now = { now: "2026-10-08T21:30:00Z", date: "2026-10-09", day: 5, time: "00:30" };
     assert.equal((await scan(badge.token)).status, 200);
     assert.equal(state.summary.values[2], "2026-10-08"); assert.equal(state.summary.values[6], 375);
     now = { ...now, now: "2026-10-08T23:05:00Z", time: "02:05" };
-    scheduleRows = [];
-    const res = await scan(badge.token); assert.equal(res.status, 200); assert.equal((await res.json()).type, "DEPARTURE");
+    const res = await scan(badge.token);
+    assert.equal(res.status, 409);
+    assert.match((await res.json()).message, /Jour non travaillé/);
+    assert.equal(state.events.length, 1);
+  });
+  await t.test("QR : samedi sans horaire, aucun pointage ni synthèse", async () => {
+    const badge = await issue();
+    now = { now: "2026-12-26T06:00:00Z", date: "2026-12-26", day: 6, time: "09:00" };
+    const res = await scan(badge.token);
+    assert.equal(res.status, 409);
+    assert.match((await res.json()).message, /Jour non travaillé/);
+    assert.equal(state.events.length, 0);
+    assert.equal(state.summary, null);
   });
   await t.test("échec du pointage annule aussi la synthèse de présence", async () => {
     const badge = await issue(); failEvent = true;

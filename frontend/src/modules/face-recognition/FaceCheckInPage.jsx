@@ -17,8 +17,6 @@ import {
   User,
   AlertTriangle,
   X,
-  ArrowLeft,
-  ArrowRight,
   LoaderCircle,
 } from "lucide-react";
 import { useKioskMode, KioskSwitch, KioskExitModal, KioskClock } from "../../components/kiosk";
@@ -64,6 +62,7 @@ export default function FaceCheckInPage() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [healthStatus, setHealthStatus] = useState(null);
 
+  const [countdown, setCountdown] = useState(null);
   const [captureStep, setCaptureStep] = useState(null);
   const [faceAlignment, setFaceAlignment] = useState({
     isCentered: false,
@@ -189,6 +188,7 @@ export default function FaceCheckInPage() {
     if (!ctx) return;
 
     attemptInProgress.current = true;
+    setCountdown(null);
     setIsProcessing(true);
     setCaptureStep({ phase: "prepare" });
     canvas.width = Math.min(video.videoWidth, 640);
@@ -200,17 +200,19 @@ export default function FaceCheckInPage() {
     };
 
     try {
-      const { challengeId, direction } = await faceApi.startChallenge();
+      const { challengeId } = await faceApi.startChallenge();
       if (!cameraStillActive()) return;
+      // The server may take time to issue its token. Check framing again.
+      const detection = await detectSingleFace(video);
+      if (!cameraStillActive() || document.hidden || !detection ||
+          !checkFaceAlignment(detection, video).isCentered) return;
       const frames = [capture()];
-      setCaptureStep({ phase: "turn", direction, captured: 0 });
       playBeep(700);
 
-      for (let i = 1; i < 8; i++) {
-        await new Promise(resolve => setTimeout(resolve, 400));
-        if (!cameraStillActive()) return;
+      for (let i = 1; i < 3; i++) {
+        await new Promise(resolve => setTimeout(resolve, 180));
+        if (!cameraStillActive() || document.hidden) return;
         frames.push(capture());
-        setCaptureStep({ phase: "turn", direction, captured: i });
       }
 
       setCaptureStep({ phase: "verify" });
@@ -256,13 +258,15 @@ export default function FaceCheckInPage() {
         playBeep(300, 0.3);
         setCameraModal({
           status: "error",
-          title: res.livenessRejected ? "Mouvement non validé" : "Visage non reconnu",
+          title: res.livenessRejected ? "Pointage refusé" : "Visage non reconnu",
           agent: null,
           message:
             res.message ||
-            "Profil non répertorié. Veuillez vous rapprocher de l'administration pour l'enrôlement.",
+            (res.livenessRejected
+              ? "Vérification impossible. Regardez la caméra et réessayez."
+              : "Aucun profil reconnu. Vérifiez votre enrôlement auprès du responsable."),
         });
-        setResultCooldown(4);
+        setResultCooldown(res.livenessRejected ? 6 : 4);
       }
     } catch (err) {
       if (!cameraStillActive()) return;
@@ -275,6 +279,7 @@ export default function FaceCheckInPage() {
       });
       setResultCooldown(4);
     } finally {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
       attemptInProgress.current = false;
       setCaptureStep(null);
       setIsProcessing(false);
@@ -287,16 +292,28 @@ export default function FaceCheckInPage() {
 
     let isMounted = true;
     let isDetecting = false;
+    let centeredSince = null;
+    let lastCheck = null;
+    const reset = () => {
+      centeredSince = lastCheck = null;
+      setCountdown(null);
+    };
+    document.addEventListener("visibilitychange", reset);
 
     const interval = setInterval(async () => {
-      if (isDetecting || !videoRef.current || videoRef.current.readyState < 2) return;
+      if (isDetecting) return;
+      if (document.hidden || !videoRef.current || videoRef.current.readyState < 2) {
+        reset();
+        return;
+      }
       isDetecting = true;
 
       try {
         const detection = await detectSingleFace(videoRef.current);
         if (!isMounted) return;
 
-        if (!detection) {
+        if (!detection || document.hidden) {
+          reset();
           setFaceAlignment({
             isCentered: false,
             reason: "no_face",
@@ -306,10 +323,22 @@ export default function FaceCheckInPage() {
           const alignment = checkFaceAlignment(detection, videoRef.current);
           setFaceAlignment(alignment);
 
-          if (alignment.isCentered) void performCheckIn();
+          if (!alignment.isCentered) {
+            reset();
+            return;
+          }
+          const now = performance.now();
+          if (lastCheck === null || now - lastCheck > 1500) centeredSince = now;
+          lastCheck = now;
+          const remaining = Math.ceil((3000 - (now - centeredSince)) / 1000);
+          if (remaining > 0) setCountdown(remaining);
+          else {
+            reset();
+            void performCheckIn();
+          }
         }
       } catch {
-        // Détection silencieuse
+        if (isMounted) reset();
       } finally {
         isDetecting = false;
       }
@@ -317,6 +346,7 @@ export default function FaceCheckInPage() {
 
     return () => {
       isMounted = false;
+      document.removeEventListener("visibilitychange", reset);
       clearInterval(interval);
     };
   }, [cameraActive, cameraModal, isProcessing, performCheckIn]);
@@ -325,12 +355,10 @@ export default function FaceCheckInPage() {
     faceAlignment.isCentered ? "aligned" : faceAlignment.reason === "no_face" ? "" : "warning"
   }`;
 
-  const isTurning = captureStep?.phase === "turn";
-  const turnLeft = captureStep?.direction === "left";
-  const TurnArrow = turnLeft ? ArrowLeft : ArrowRight;
-  const rotationLabel = turnLeft ? "Tournez un peu à gauche" : "Tournez un peu à droite";
-  const cameraStatus = isTurning ? rotationLabel
-    : captureStep?.phase === "verify" ? "Vérification…"
+  const verifying = captureStep?.phase === "verify";
+  const hidePreview = verifying || cameraModal !== null;
+  const cameraStatus = verifying ? "Vérification en cours…"
+    : countdown !== null ? "Gardez le visage centré"
     : captureStep?.phase === "prepare" ? "Regardez de face"
     : faceAlignment.message;
 
@@ -346,17 +374,17 @@ export default function FaceCheckInPage() {
           <>
             <div
               className={`face-status-pill ${
-                healthStatus?.pythonService?.online ? "online" : "offline"
+                healthStatus?.pythonService?.passiveReady ? "online" : "offline"
               }`}
               title={
                 healthStatus?.pythonService?.online
-                  ? `Service actif : ${healthStatus.pythonService.engine}`
+                  ? healthStatus.pythonService.passiveReady ? "MiniFASNetV1SE" : "Serveur biométrique à mettre à jour"
                   : "Service injoignable"
               }
             >
               <span className="dot" />
               <span>
-                {healthStatus?.pythonService?.online ? "Service actif" : "Hors ligne"}
+                {healthStatus?.pythonService?.passiveReady ? "Service actif" : healthStatus?.pythonService?.online ? "Mise à jour requise" : "Hors ligne"}
               </span>
             </div>
 
@@ -382,37 +410,28 @@ export default function FaceCheckInPage() {
 
             <div className="face-camera-container">
               <div className="face-camera-viewport">
-                <video ref={videoRef} autoPlay playsInline muted />
+                <video ref={videoRef} autoPlay playsInline muted style={{ visibility: hidePreview ? "hidden" : "visible" }} />
                 <canvas ref={canvasRef} style={{ display: "none" }} />
 
-                {/* Réticule de visée (visible quand aucun modal n'est affiché) */}
-                {cameraModal === null && <div className={reticleClass} />}
-
-                {cameraModal === null && (
+                {!hidePreview && (
                   <>
-                    {isTurning && (
-                      <div
-                        className={`face-turn-arrow ${turnLeft ? "left" : "right"}`}
-                        aria-hidden="true"
-                      >
-                        <TurnArrow strokeWidth={3} />
+                    <div className={reticleClass} />
+                    {countdown !== null && (
+                      <div className="face-countdown" role="timer" aria-live="polite">
+                        {countdown}
                       </div>
                     )}
                     <div className="face-camera-prompt">
-                      <span role="status" className="face-camera-prompt-label">
-                        {captureStep?.phase === "verify" && <LoaderCircle size={18} aria-hidden="true" />}
-                        {cameraStatus}
-                      </span>
-                      {isTurning && (
-                        <progress
-                          className="face-turn-progress"
-                          max={7}
-                          value={captureStep.captured}
-                          aria-label="Progression de la capture"
-                        />
-                      )}
+                      <span role="status" className="face-camera-prompt-label">{cameraStatus}</span>
                     </div>
                   </>
+                )}
+                {verifying && (
+                  <div className="face-verifying" role="status">
+                    <LoaderCircle size={42} aria-hidden="true" />
+                    <strong>Vérification en cours…</strong>
+                    <span>Capture terminée. Vous pouvez quitter le cadre.</span>
+                  </div>
                 )}
 
                 {/* MODAL DE RÉSULTAT DIRECTEMENT DANS LA CAMÉRA */}
@@ -566,7 +585,7 @@ export default function FaceCheckInPage() {
                 <Sparkles size={16} color={isProcessing ? "#1e6b52" : "#7d8b84"} />
                 <span>
                   {isProcessing
-                    ? isTurning ? "Gardez les deux yeux visibles jusqu’à la fin de la capture." : cameraStatus
+                    ? cameraStatus
                     : "Positionnez votre visage pour pointer automatiquement"}
                 </span>
               </div>

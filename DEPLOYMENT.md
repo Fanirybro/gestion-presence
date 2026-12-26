@@ -68,3 +68,26 @@ node migrate.js --pointages-organisation
 node migrate.js --absences-organisation
 node migrate.js --remove-matricule
 ```
+
+### Borne expérimentale MiniFASNetV1SE
+
+Déployer le service Python de cette branche avant de tester la borne. Docker
+exécute `python prepare_v1se.py` au build. Hors Docker, exécuter cette commande
+dans `python-service` avant de démarrer Uvicorn. Le script vérifie le SHA-384
+de [l’export ONNX Apache 2.0](https://github.com/QingHeYang/Silent-Face-Anti-Spoofing-onnx/tree/584d4421d7ac42c59e640796f46e886b0095367a).
+Configurer `PYTHON_SERVICE_URL` sur l’API de prévisualisation et vérifier que
+`VITE_API_URL` ne pointe pas vers l’ancienne API. Le déploiement Vercel seul
+ne met pas à jour Python. Les anciennes bornes peuvent continuer à utiliser
+`/verify` pendant la transition.
+
+Sur `/kiosk`, le serveur appelle `/verify-passive` avec trois captures JPEG.
+Chaque image doit atteindre 0,80 pour la classe réelle et conserver la même
+identité. La mention « Photo ou vidéo suspectée » est réservée à trois scores
+inférieurs ou égaux à 0,20. Elle ne permet pas d’identifier un appareil. Les captures figées sont refusées. La colonne obligatoire
+`sens_rotation` conserve une valeur de compatibilité ignorée. Aucun changement
+SQL. La page `/kiosk/test-vivacite` reste indépendante, avec ses propres
+seuils et son détecteur local.
+
+Avant la production, mesurer les faux rejets et les fausses acceptations sur
+les appareils cibles. Le jeton à usage unique ne certifie pas l’origine des
+images. Une vidéo rejouée peut être acceptée.
