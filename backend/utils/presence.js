@@ -2,6 +2,26 @@ import pool from "../config/database.js";
 import { applyDivisionFilter, assertOperationalScope, assertPersonnelDivisionAccess } from "./divisionAccess.js";
 import { hasEffectivePermission, loadAccount } from "./account.js";
 export function fail(status, message) { throw Object.assign(new Error(message), { status }); }
+
+// clock is already in the organisation's timezone. Only enabled schedules are supplied.
+export function resolveWorkSlot(clock, schedules) {
+  const previous = schedules.find(s => s.jour_semaine === (clock.day + 6) % 7 &&
+    s.fin_jour_suivant && clock.time < s.end);
+  const today = schedules.filter(s => s.jour_semaine === clock.day);
+  const schedule = previous
+    ?? today.find(s => clock.time >= s.start && (s.fin_jour_suivant || clock.time < s.end))
+    ?? today.find(s => clock.time < s.start)
+    ?? today.at(-1);
+  if (!schedule) fail(409, "Jour non travaillé. Aucun créneau de travail prévu aujourd’hui.");
+  let date = clock.date;
+  if (previous) {
+    const day = new Date(date + "T12:00:00Z");
+    day.setUTCDate(day.getUTCDate() - 1);
+    date = day.toISOString().slice(0, 10);
+  }
+  return { date, previous, schedule };
+}
+
 export const validId = value => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
 export const validDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= "0001-01-01" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 export const validTime = value => typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);

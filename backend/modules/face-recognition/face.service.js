@@ -1,7 +1,7 @@
 import pool from "../../config/database.js";
 import { applyDivisionFilter, assertOperationalScope, assertPersonnelDivisionAccess } from "../../utils/divisionAccess.js";
 import { hasEffectivePermission, loadAccount } from "../../utils/account.js";
-import { fail } from "../../utils/presence.js";
+import { fail, resolveWorkSlot } from "../../utils/presence.js";
 
 async function faceTransaction(orgId, actor, permission, action) {
   const client = await pool.connect();
@@ -235,17 +235,8 @@ export class FaceService {
                 tolerance_retard_minutes AS tolerance FROM horaires_travail
          WHERE organisation_id = $1 AND jour_travaille = true ORDER BY heure_debut`, [organisationId]
       );
-      const previous = schedules.find(slot => slot.jour_semaine === (clock.day + 6) % 7 && slot.fin_jour_suivant && clock.time < slot.end);
-      const today = schedules.filter(slot => slot.jour_semaine === clock.day);
-      const schedule = previous ?? today.find(slot => clock.time >= slot.start && (slot.fin_jour_suivant || clock.time < slot.end))
-        ?? today.find(slot => clock.time < slot.start) ?? today.at(-1);
-      const slot = schedule?.periode || "MATIN";
-      let date = clock.date;
-      if (previous) {
-        const day = new Date(`${date}T12:00:00Z`);
-        day.setUTCDate(day.getUTCDate() - 1);
-        date = day.toISOString().slice(0, 10);
-      }
+      const { date, previous, schedule } = resolveWorkSlot(clock, schedules);
+      const slot = schedule.periode;
 
       const { rows: [presence] } = await client.query(
         `SELECT id, arrivee_at, depart_at FROM presences_journalieres
@@ -266,7 +257,7 @@ export class FaceService {
       const type = presence?.arrivee_at ? "DEPARTURE" : "ARRIVAL";
       const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
       const arrivalMinutes = minutes(clock.time) + (previous ? 1440 : 0);
-      if (type === "ARRIVAL" && schedule?.cutoff) {
+      if (type === "ARRIVAL" && schedule.cutoff) {
         const cutoff = minutes(schedule.cutoff) + (schedule.fin_jour_suivant && schedule.cutoff < schedule.start ? 1440 : 0);
         if (arrivalMinutes > cutoff) {
           return { match: true, rejected: true, confidence, personnel, cutoff: schedule.cutoff, slot: slot.toLowerCase(),
@@ -293,7 +284,7 @@ export class FaceService {
           await client.query("UPDATE presences_journalieres SET depart_at = $3, updated_at = now() WHERE organisation_id = $1 AND id = $2",
             [organisationId, stale.id, clock.now]);
         }
-        const late = schedule ? Math.max(0, arrivalMinutes - minutes(schedule.start) - schedule.tolerance) : 0;
+        const late = Math.max(0, arrivalMinutes - minutes(schedule.start) - schedule.tolerance);
         await client.query(
           `INSERT INTO presences_journalieres (organisation_id, personnel_id, date_presence, periode, arrivee_at, statut, retard_minutes, source)
            VALUES ($1, $2, $3, $4, $5, $6, $7, 'AUTOMATIC')

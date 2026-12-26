@@ -1,3 +1,4 @@
+import { resolveWorkSlot } from "../utils/presence.js";
 import { insertBadge } from "../utils/createBadge.js";
 import pool from "../config/database.js";
 import { applyDivisionFilter, assertOperationalScope, assertPersonnelDivisionAccess } from "../utils/divisionAccess.js";
@@ -124,13 +125,8 @@ export const scanBadge = controller(async (req, client) => {
     to_char(heure_fin, 'HH24:MI') AS end, to_char(heure_limite_absence, 'HH24:MI') AS cutoff,
     tolerance_retard_minutes AS tolerance FROM horaires_travail
     WHERE organisation_id = $1 AND jour_travaille = true ORDER BY heure_debut`, [org])).rows;
-  const previous = schedules.find(s => s.jour_semaine === (clock.day + 6) % 7 && s.fin_jour_suivant && clock.time < s.end);
-  const today = schedules.filter(s => s.jour_semaine === clock.day);
-  const schedule = previous ?? today.find(s => clock.time >= s.start && (s.fin_jour_suivant || clock.time < s.end)) ?? today.find(s => clock.time < s.start) ?? today.at(-1);
-
-  let date = clock.date;
-  if (previous) { const day = new Date(`${date}T12:00:00Z`); day.setUTCDate(day.getUTCDate() - 1); date = day.toISOString().slice(0, 10); }
-  const currentSlot = schedule?.periode || "MATIN";
+  const { date, previous, schedule } = resolveWorkSlot(clock, schedules);
+  const currentSlot = schedule.periode;
 
   const { rows: [presence] } = await client.query(
     `SELECT id, arrivee_at, depart_at FROM presences_journalieres
@@ -145,8 +141,6 @@ export const scanBadge = controller(async (req, client) => {
   const type = presence?.arrivee_at ? "DEPARTURE" : "ARRIVAL";
 
   if (type === "ARRIVAL") {
-    if (!schedule) fail(409, "Aucun créneau travaillé pour cette arrivée.");
-
     // S'il avait oublié de badger son départ lors d'un créneau précédent, on clôture ce créneau précédent
     const staleOpen = (await client.query(
       `SELECT id FROM presences_journalieres 

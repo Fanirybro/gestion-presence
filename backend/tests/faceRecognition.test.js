@@ -21,7 +21,7 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
   let missingRoute = false;
   let livenessVerified = true;
   const challenges = new Map();
-  let presence, events, now;
+  let presence, events, now, localDay;
   t.beforeEach(() => {
     actor.permissions = { agents: true, face_enroll: true, kiosk: true };
     actor.managed_division_ids = ["4"];
@@ -30,6 +30,7 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     moveAfterInference = false;
     failDailySummary = false;
     livenessVerified = true;
+    localDay = 1;
     presence = null;
     events = [];
     now = "2026-12-07T06:00:00Z";
@@ -76,9 +77,11 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     if (sql.includes("FROM pointages pt")) return { rows: allowedPeople(values[1], values[2]) };
     if (sql.includes("FROM pointages WHERE personnel_id")) return { rows: events.slice(-1) };
     if (sql.includes("FROM organisations WHERE id") && sql.includes("pointage_facial")) {
-      return { rows: [{ now, date: "2026-12-07", time: "09:00", day: 1, pointage_facial: true }] };
+      return { rows: [{ now, date: now.slice(0, 10), time: "09:00", day: localDay, pointage_facial: true }] };
     }
-    if (sql.includes("FROM horaires_travail")) return { rows: [] };
+    if (sql.includes("FROM horaires_travail")) return { rows: [
+      { jour_semaine: 1, periode: "MATIN", start: "08:00", end: "12:00", cutoff: "10:00", tolerance: 15 }
+    ] };
     if (sql.includes("SELECT id, arrivee_at, depart_at FROM presences_journalieres")) return { rows: presence ? [presence] : [] };
     if (sql.includes("SELECT id FROM presences_journalieres")) return { rows: [] };
     if (sql.includes("INSERT INTO pointages")) {
@@ -214,6 +217,20 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     assert.equal((await request("/check-in", "POST", { challengeId, frames })).status, 409);
     assert.equal(aiCalls.length, 1);
     assert.deepEqual(writes, []);
+  });
+  await t.test("samedi non travaillé : ni arrivée ni départ facial, même avec une arrivée existante", async () => {
+    localDay = 6;
+    now = "2026-12-26T06:00:00Z";
+    for (const existing of [null, { id: "1", arrivee_at: now, depart_at: null }]) {
+      presence = existing;
+      const { challengeId } = await newChallenge();
+      const response = await request("/check-in", "POST", { challengeId, frames });
+      assert.equal(response.status, 409);
+      assert.match((await response.json()).message, /Jour non travaillé/);
+      assert.equal(presence?.depart_at ?? null, null);
+      assert.deepEqual(events, []);
+      assert.equal(writes.at(-1), "ROLLBACK");
+    }
   });
   await t.test("un créneau facial clôturé refuse les scans suivants sans écriture", async () => {
     const scan = async () => {
