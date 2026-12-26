@@ -4,6 +4,7 @@ from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import uvicorn
+from passive import verify_passive
 
 from utils import (
     decode_base64_image,
@@ -38,11 +39,18 @@ class EnrollRequest(BaseModel):
     user_id: Optional[Any] = Field(None, description="Identifiant de l'utilisateur")
 
 
-class VerifyRequest(BaseModel):
-    frames: List[Annotated[str, Field(max_length=200_000)]] = Field(min_length=8, max_length=8)
-    direction: Literal["left", "right"]
+class Profiles(BaseModel):
     known_faces: List[KnownFaceItem] = Field(..., description="Liste des profils enregistrés")
     threshold: Optional[float] = Field(0.55, description="Seuil minimal de similarité cosinique")
+
+
+class VerifyRequest(Profiles):
+    frames: List[Annotated[str, Field(max_length=200_000)]] = Field(min_length=8, max_length=8)
+    direction: Literal["left", "right"]
+
+
+class PassiveRequest(Profiles):
+    frames: List[Annotated[str, Field(max_length=200_000)]] = Field(min_length=3, max_length=3)
 
 
 @app.get("/")
@@ -53,6 +61,7 @@ def health_check():
         "status": "online",
         "service": "face-recognition-ai",
         "engine": "opencv_yunet_sface",
+        "passive_model": "MiniFASNetV1SE",
     }
 
 
@@ -84,13 +93,23 @@ def enroll_face(req: EnrollRequest):
         )
 
 
+@app.post("/verify-passive")
+def verify_passive_face(req: PassiveRequest):
+    return check_face(req, lambda: verify_passive(req.frames))
+
+
+# Existing kiosks on main still use this endpoint during the rollout.
 @app.post("/verify")
 def verify_face(req: VerifyRequest):
     """
     Valide le mouvement demandé, puis compare le visage de départ aux profils.
     """
+    return check_face(req, lambda: verify_head_turn(req.frames, req.direction))
+
+
+def check_face(req, verify):
     try:
-        live_embedding = verify_head_turn(req.frames, req.direction)
+        live_embedding = verify()
 
         # Convert known faces Pydantic models to dicts
         known_faces_data = [item.model_dump() for item in req.known_faces]
