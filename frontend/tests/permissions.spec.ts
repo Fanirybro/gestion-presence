@@ -109,3 +109,16 @@ test("les dérogations individuelles conservent l’héritage des autres droits"
   await expect(page.getByText("Autorisations d'accès enregistrées avec succès.")).toBeVisible();
   expect(overrides).toEqual({ agents_manage: true });
 });
+
+test("le test de vivacité exige la permission de borne", async ({ page }) => {
+  await prepare(page, { agents: true });
+  await page.goto("/kiosk/test-vivacite");
+  await expect(page).toHaveURL(/\/403$/);
+});
+
+test("le laboratoire de vivacité attend un démarrage explicite", async ({ page }) => {
+  const paths = await prepare(page, { kiosk: true });
+  await page.goto("/kiosk/test-vivacite");
+  await expect(page.getByRole("button", { name: "Démarrer le test" })).toBeVisible();
+  expect(paths.some(path => path.includes("/face-recognition/"))).toBe(false);
+});

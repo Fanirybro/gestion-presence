@@ -98,3 +98,23 @@ npm.cmd run test:e2e
 Les tests utilisent Microsoft Edge installé sur Windows et un serveur local sur le port 5175. Le serveur est démarré automatiquement par Playwright s'il n'existe pas. Ils vérifient les parcours métier, les rôles, les erreurs caméra et les débordements sur mobile. Les captures sont écrites dans `test-results/` (ignoré par Git). Le test de refus caméra simule l'erreur ; la lecture d'un badge par une caméra physique doit être vérifiée sur l'appareil cible.
 
 `npm.cmd run format` applique le formatage des sources. `npm.cmd run build` produit le dossier `dist/`. L'hébergement doit rediriger les routes du frontend vers `index.html`.
+
+### Laboratoire de vivacité
+
+Après `npm ci`, lancer `npm run dev`, puis ouvrir `/kiosk/test-vivacite`
+avec une session autorisée pour la borne (`kiosk`). Utiliser localhost ou HTTPS.
+Les scripts predev et prebuild récupèrent le modèle public
+[Anti-Spoof-MN3](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/anti-spoof-mn3)
+et contrôlent son SHA-384. Pour une installation hors ligne, copier le fichier
+vérifié dans `public/models/anti-spoof-mn3.onnx` avant la compilation.
+
+TinyFaceDetector localise le visage dans le navigateur. MN3 évalue la zone
+recadrée. Le score affiché est la moyenne des trois dernières sorties de la
+classe 0, avec des seuils provisoires de 0,2 et 0,8. La couleur est indicative.
+Cette simulation locale ne valide aucune identité et ne doit jamais autoriser un pointage.
+
+Pour mesurer les erreurs, faire des essais indépendants sur la borne cible
+(visage direct, tirage papier, photo sur écran, vidéo sur écran). Pour chaque
+essai, relever une seule décision après stabilisation, en conservant aussi
+les résultats incertains. Comparer séparément les reproductions classées
+vertes et les présentations réelles classées rouges, sous plusieurs éclairages.

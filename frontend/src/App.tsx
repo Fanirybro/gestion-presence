@@ -49,6 +49,7 @@ const UsersPage = lazy(() =>
 const UserCreate = lazy(() =>
   pageModules.admin().then((m) => ({ default: m.UserCreate })),
 );
+const LivenessLab = lazy(() => import("./modules/face-recognition/LivenessLab"));
 const FaceCheckInPage = lazy(
   () => import("./modules/face-recognition/FaceCheckInPage"),
 );
@@ -169,6 +170,7 @@ export default function App() {
                     </Route>
                     <Route element={<PermissionGuard permission="kiosk" />}>
                       <Route path="/kiosk" element={<FaceCheckInPage />} />
+                      <Route path="/kiosk/test-vivacite" element={<LivenessLab />} />
                     </Route>
                     <Route element={<PermissionGuard permission="leaves" />}>
                       <Route
