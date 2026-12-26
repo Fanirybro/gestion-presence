@@ -132,7 +132,7 @@ export class FaceService {
   }
 
   // Pointage par scan facial
-  static async checkIn(frames, direction, { organisationId, actor }) {
+  static async checkIn(frames, { organisationId, actor }) {
     assertOperationalScope(actor);
     const params = [organisationId];
     const scope = applyDivisionFilter(actor, params);
@@ -158,19 +158,18 @@ export class FaceService {
     const baseUrl = getPythonServiceUrl();
     let aiResponse;
     try {
-      aiResponse = await fetch(`${baseUrl}/verify`, {
+      aiResponse = await fetch(`${baseUrl}/verify-passive`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           frames,
-          direction,
           known_faces,
           threshold: 0.55,
         }),
         signal: AbortSignal.timeout(35000),
       });
     } catch (fetchErr) {
-      console.error(`Échec appel POST ${baseUrl}/verify:`, fetchErr);
+      console.error(`Échec appel POST ${baseUrl}/verify-passive:`, fetchErr);
       const isTimeout = fetchErr.name === "TimeoutError" || fetchErr.name === "AbortError";
       throw Object.assign(
         new Error(

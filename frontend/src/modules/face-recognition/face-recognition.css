@@ -204,27 +204,6 @@
   100% { transform: translate(-50%, -50%) scale(1.02); }
 }
 
-/* Consigne du pointage facial */
-.face-turn-arrow {
-  position: absolute;
-  top: 50%;
-  width: clamp(44px, 13%, 84px);
-  aspect-ratio: 1;
-  display: grid;
-  place-items: center;
-  transform: translate(-50%, -50%);
-  color: #fff;
-  background: #14634f;
-  border: 2px solid #fff;
-  border-radius: 50%;
-  box-shadow: 0 4px 20px rgb(0 0 0 / 38%);
-  pointer-events: none;
-}
-
-.face-turn-arrow.left { left: 18%; }
-.face-turn-arrow.right { left: 82%; }
-.face-turn-arrow svg { width: 65%; height: 65%; }
-
 .face-camera-prompt {
   position: absolute;
   inset-inline: 10px;
@@ -247,25 +226,6 @@
   font-size: clamp(14px, 2.2vw, 20px);
   font-weight: 700;
   text-align: center;
-}
-
-.face-turn-progress {
-  width: min(42%, 170px);
-  height: 8px;
-  accent-color: #4ade80;
-  border: 0;
-  border-radius: 999px;
-  overflow: hidden;
-  background-color: #122c26;
-}
-
-.face-turn-progress::-webkit-progress-bar { background: #122c26; }
-.face-turn-progress::-webkit-progress-value { background: #4ade80; }
-.face-turn-progress::-moz-progress-bar { background: #4ade80; }
-
-@media (max-width: 480px) {
-  .face-turn-arrow.left { left: 13%; }
-  .face-turn-arrow.right { left: 87%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
