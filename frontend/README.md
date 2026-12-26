@@ -103,14 +103,20 @@ Les tests utilisent Microsoft Edge installé sur Windows et un serveur local sur
 
 Après `npm ci`, lancer `npm run dev`, puis ouvrir `/kiosk/test-vivacite`
 avec une session autorisée pour la borne (`kiosk`). Utiliser localhost ou HTTPS.
-Les scripts predev et prebuild récupèrent le modèle public
-[Anti-Spoof-MN3](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/anti-spoof-mn3)
-et contrôlent son SHA-384. Pour une installation hors ligne, copier le fichier
-vérifié dans `public/models/anti-spoof-mn3.onnx` avant la compilation.
+Les scripts predev et prebuild téléchargent [Anti-Spoof-MN3](https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/anti-spoof-mn3)
+et les [exports ONNX de MiniFASNetV2 et MiniFASNetV1SE](https://github.com/QingHeYang/Silent-Face-Anti-Spoofing-onnx/tree/584d4421d7ac42c59e640796f46e886b0095367a)
+et vérifient les trois empreintes SHA-384. Les fichiers peuvent aussi être placés dans
+`public/models/` avant la compilation avec les noms indiqués dans `prepare-mn3.mjs`.
 
-TinyFaceDetector localise le visage dans le navigateur. MN3 évalue la zone
-recadrée. Le score affiché est la moyenne des trois dernières sorties de la
-classe 0, avec des seuils provisoires de 0,2 et 0,8. La couleur est indicative.
+TinyFaceDetector localise un seul visage sur chaque image. MN3 reçoit le visage
+en RGB normalisé (128 × 128) et renvoie le score réel dans la classe 0.
+MiniFASNetV2 et V1SE reçoivent des cadrages élargis respectivement de 2,7 et
+4 fois dans les limites de l’image, en BGR brut (80 × 80). La classe 1 après
+softmax donne leur score de vivacité. Chaque modèle conserve sa propre moyenne
+sur les trois mêmes images. Les scores ne sont pas calibrés entre modèles.
+Le cadre devient vert si tous atteignent 80 %, rouge si aucun ne dépasse 20 %.
+Il reste orange pendant l’analyse ou en cas de doute.
+
 Cette simulation locale ne valide aucune identité et ne doit jamais autoriser un pointage.
 
 Pour mesurer les erreurs, faire des essais indépendants sur la borne cible

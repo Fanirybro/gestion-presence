@@ -120,6 +120,9 @@ test("le laboratoire de vivacité attend un démarrage explicite", async ({ page
   const paths = await prepare(page, { kiosk: true });
   await page.goto("/kiosk/test-vivacite");
   await expect(page.getByRole("button", { name: "Démarrer le test" })).toBeVisible();
+  for (const name of ["Anti-Spoof-MN3", "MiniFASNetV2", "MiniFASNetV1SE"]) {
+    await expect(page.locator(`output[aria-label="${name}"]`)).toHaveText("—");
+  }
   expect(paths.some(path => path.includes("/face-recognition/"))).toBe(false);
 });
 

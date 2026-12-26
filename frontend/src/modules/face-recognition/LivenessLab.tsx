@@ -14,20 +14,67 @@ ort.env.wasm.wasmPaths = {
 const neutral = {
   label: "Présentez un seul visage",
   color: "#ffbb42",
-  score: "",
+  values: [] as number[],
+  ready: false,
 };
-const size = 128,
-  plane = size * size;
+
+const models = [
+  { name: "Anti-Spoof-MN3", file: "anti-spoof-mn3.onnx", zoom: 1 },
+  { name: "MiniFASNetV2", file: "2.7_80x80_MiniFASNetV2.onnx", zoom: 2.7 },
+  { name: "MiniFASNetV1SE", file: "4_0_0_80x80_MiniFASNetV1SE.onnx", zoom: 4 },
+];
+const green = "#22e88c",
+  red = "#ff707e";
+function tone(p: number) {
+  return p >= 0.8 ? green : p <= 0.2 ? red : neutral.color;
+}
 const mean = [151.2405, 119.595, 107.8395],
   scale = [63.0105, 56.457, 55.0035];
 
-// Original ONNX model expects normalized RGB in NCHW order.
-function tensor(pixels: Uint8ClampedArray) {
+async function evaluate(
+  session: ort.InferenceSession,
+  frame: HTMLCanvasElement,
+  small: CanvasRenderingContext2D,
+  [x, y, w, h]: number[],
+  zoom: number,
+) {
+  const mini = zoom !== 1,
+    size = mini ? 80 : 128,
+    plane = size * size;
+  // Expand around the detected face and shift the crop back inside the frame.
+  const factor = Math.min(zoom, frame.width / w, frame.height / h);
+  const cw = w * factor,
+    ch = h * factor;
+  const left = Math.max(0, Math.min(frame.width - cw, x + (w - cw) / 2));
+  const top = Math.max(0, Math.min(frame.height - ch, y + (h - ch) / 2));
+  small.drawImage(frame, left, top, cw, ch, 0, 0, size, size);
+  const pixels = small.getImageData(0, 0, size, size).data;
   const data = new Float32Array(plane * 3);
+  // MiniFASNet expects raw BGR, MN3 expects normalized RGB.
   for (let c = 0; c < 3; c++)
     for (let i = 0; i < plane; i++)
-      data[c * plane + i] = (pixels[4 * i + c] - mean[c]) / scale[c];
-  return new ort.Tensor("float32", data, [1, 3, size, size]);
+      data[c * plane + i] = mini
+        ? pixels[4 * i + 2 - c]
+        : (pixels[4 * i + c] - mean[c]) / scale[c];
+  const out = await session.run({
+    [session.inputNames[0]]: new ort.Tensor("float32", data, [
+      1,
+      3,
+      size,
+      size,
+    ]),
+  });
+  const values = out[session.outputNames[0]].data as Float32Array;
+  if (values.length !== (mini ? 3 : 2) || !values.every(Number.isFinite))
+    throw Error("Sortie invalide");
+  // MN3 returns probabilities. MiniFASNet returns logits with live at index 1.
+  if (!mini) {
+    if (values[0] < 0 || values[0] > 1) throw Error("Score MN3 invalide");
+    return values[0];
+  }
+  const max = Math.max(...values);
+  const exp = Array.from(values, (n) => Math.exp(n - max));
+  return exp[1] / (exp[0] + exp[1] + exp[2]);
 }
 
 export default function LivenessLab() {
@@ -41,11 +88,11 @@ export default function LivenessLab() {
       canvas = overlay.current!,
       pen = canvas.getContext("2d")!;
     let stopped = false,
-      session: ort.InferenceSession | undefined,
+      sessions: ort.InferenceSession[] = [],
       stream: MediaStream | undefined;
     const frame = document.createElement("canvas"),
       crop = document.createElement("canvas");
-    crop.width = crop.height = size;
+    crop.width = crop.height = 128;
     const ctx = frame.getContext("2d")!,
       small = crop.getContext("2d", { willReadFrequently: true })!;
     const halt = () => {
@@ -64,11 +111,17 @@ export default function LivenessLab() {
         if (!face.nets.tinyFaceDetector.isLoaded)
           await face.nets.tinyFaceDetector.loadFromUri("/models/face-api");
         if (stopped) return;
-        session = await ort.InferenceSession.create(
-          "/models/anti-spoof-mn3.onnx",
-          { executionProviders: ["wasm"] },
-        );
-        if (stopped) return;
+
+        for (const model of models) {
+          error = "Impossible de charger " + model.name;
+          show({ ...neutral, label: "Chargement de " + model.name + "…" });
+          sessions.push(
+            await ort.InferenceSession.create("/models/" + model.file, {
+              executionProviders: ["wasm"],
+            }),
+          );
+          if (stopped) return;
+        }
         error =
           "Caméra inaccessible. Vérifiez les autorisations et la connexion HTTPS.";
         show({ ...neutral, label: "Ouverture de la caméra…" });
@@ -89,7 +142,7 @@ export default function LivenessLab() {
           scoreThreshold: 0.45,
         });
         let last: number[] | undefined;
-        let scores: number[] = [];
+        let scores: number[][] = [];
         while (!stopped) {
           const w = v.videoWidth,
             h = v.videoHeight;
@@ -121,30 +174,32 @@ export default function LivenessLab() {
               scores = [];
               state.label = "Rapprochez-vous";
             } else {
-              small.drawImage(frame, x, y, width, height, 0, 0, size, size);
-              const out = await session.run({
-                [session.inputNames[0]]: tensor(
-                  small.getImageData(0, 0, size, size).data,
-                ),
-              });
-              if (stopped) return;
-              const p = Number(out[session.outputNames[0]].data[0]);
-              if (!(p >= 0 && p <= 1)) throw Error("Score invalide");
-              scores.push(p);
+              const sample: number[] = [];
+              for (const [i, model] of models.entries()) {
+                sample.push(
+                  await evaluate(sessions[i], frame, small, rect, model.zoom),
+                );
+                if (stopped) return;
+              }
+              scores.push(sample);
               if (scores.length > 3) scores.shift();
-              const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
-              state.score = (avg * 100).toFixed(1) + " %";
+              state.values = models.map(
+                (_, i) =>
+                  scores.reduce((sum, row) => sum + row[i], 0) / scores.length,
+              );
+              state.ready = scores.length === 3;
               state.label = "Analyse en cours";
-              if (scores.length === 3) {
+              if (state.ready) {
+                const colors = state.values.map(tone);
                 state.label = "Résultat incertain";
-                if (avg >= 0.8) {
-                  state.color = "#22e88c";
+                if (colors.every((c) => c === green)) {
+                  state.color = green;
                   state.label = "Visage réel probable";
-                }
-                if (avg <= 0.2) {
-                  state.color = "#ff4759";
+                } else if (colors.every((c) => c === red)) {
+                  state.color = red;
                   state.label = "Reproduction suspectée";
-                }
+                } else if (colors.includes(green) && colors.includes(red))
+                  state.label = "Modèles en désaccord";
               }
             }
           } else {
@@ -173,7 +228,7 @@ export default function LivenessLab() {
           show({ ...neutral, label: error });
         }
       } finally {
-        await session?.release();
+        await Promise.allSettled(sessions.map((session) => session.release()));
       }
     }
     void run();
@@ -199,7 +254,26 @@ export default function LivenessLab() {
           <strong role="status" style={{ color: result.color }}>
             {result.label}
           </strong>
-          {result.score && <span>Score de vivacité · {result.score}</span>}
+
+          {models.map(({ name }, i) => {
+            const p = result.values[i];
+            const color = result.ready ? tone(p) : neutral.color;
+            return (
+              <div className="lab-score" key={name}>
+                <span>{name}</span>
+                <div aria-hidden="true">
+                  <i
+                    style={{ width: (p ?? 0) * 100 + "%", background: color }}
+                  />
+                </div>
+                <output aria-label={name} aria-live="off" style={{ color }}>
+                  {p === undefined
+                    ? "—"
+                    : (p * 100).toFixed(1).replace(".", ",") + " %"}
+                </output>
+              </div>
+            );
+          })}
         </div>
         <button
           type="button"
@@ -214,12 +288,12 @@ export default function LivenessLab() {
       </div>
       <div className="mn3-help">
         <p>
-          Le score est calculé sur trois images. Le cadre passe au vert à partir
-          de 80 % et au rouge jusqu’à 20 %. En orange, le résultat reste
-          incertain.
+          Chaque score de vivacité porte sur les trois mêmes images. Le cadre
+          devient vert si les trois scores atteignent 80 %, rouge si tous sont à
+          20 % ou moins. Sinon, il reste orange. Ces seuils sont expérimentaux.
         </p>
         <p>
-          Anti-Spoof-MN3 analyse les images sur cet appareil. Aucune image
+          Les trois modèles analysent les images sur cet appareil. Aucune image
           transmise ou enregistrée. Aucun pointage.
         </p>
       </div>

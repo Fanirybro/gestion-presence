@@ -36,20 +36,6 @@
   line-height: 1.2;
   font-weight: 700;
 }
-.mn3-result {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  background: #102a26;
-  color: white;
-  gap: 4px 12px;
-  padding: 10px 14px;
-  border-radius: 12px;
-  font-size: 15px;
-  font-variant-numeric: tabular-nums;
-  min-height: 66px;
-}
 .mn3-controls button {
   display: flex;
   align-items: center;
@@ -70,11 +56,6 @@
 .mn3-help p {
   margin: 0 0 8px;
 }
-@media (max-width: 600px) {
-  .mn3-stage {
-    height: clamp(180px, calc(100svh - 330px), 56svh);
-  }
-}
 @media (orientation: landscape) and (max-height: 540px) and (min-width: 540px) {
   .mn3-lab {
     grid-template-columns: minmax(0, 1.5fr) minmax(200px, 1fr);
@@ -84,5 +65,54 @@
   }
   .mn3-controls h1 {
     font-size: 18px;
+  }
+}
+.mn3-result {
+  background: #102a26;
+  color: white;
+  border-radius: 12px;
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 10px;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.lab-score {
+  display: grid;
+  grid-template-columns: auto 1fr 57px;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.lab-score div {
+  height: 5px;
+  border-radius: 5px;
+  background: #39514d;
+  overflow: hidden;
+}
+.lab-score i {
+  display: block;
+  height: 100%;
+}
+.lab-score output {
+  text-align: right;
+}
+@media (max-width: 600px) {
+  .mn3-stage {
+    height: clamp(145px, calc(100svh - 395px), 53svh);
+  }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .mn3-controls {
+    gap: 6px;
+  }
+  .mn3-result {
+    padding: 7px;
+  }
+  .lab-score {
+    font-size: 12px;
+    gap: 3px;
   }
 }
