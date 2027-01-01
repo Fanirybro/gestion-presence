@@ -1,6 +1,6 @@
 import "./liveness-lab.css";
 import { ScanFace, Camera, Square } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as face from "@vladmandic/face-api";
 import * as ort from "onnxruntime-web/wasm";
 import wasm from "../../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url";
@@ -15,14 +15,53 @@ const neutral = {
   label: "Présentez un seul visage",
   color: "#ffbb42",
   values: [] as number[],
+  previews: [] as ImageData[],
+  limited: [] as boolean[],
   ready: false,
 };
 
+type View = { name: string; model: number; zoom: number; square?: boolean };
 const models = [
-  { name: "Anti-Spoof-MN3", file: "anti-spoof-mn3.onnx", zoom: 1 },
-  { name: "MiniFASNetV2", file: "2.7_80x80_MiniFASNetV2.onnx", zoom: 2.7 },
-  { name: "MiniFASNetV1SE", file: "4_0_0_80x80_MiniFASNetV1SE.onnx", zoom: 4 },
+  {
+    model: 0,
+    mini: false,
+    name: "Anti-Spoof-MN3",
+    file: "anti-spoof-mn3.onnx",
+    zoom: 1,
+  },
+  {
+    model: 1,
+    mini: true,
+    name: "MiniFASNetV2",
+    file: "2.7_80x80_MiniFASNetV2.onnx",
+    zoom: 2.7,
+  },
+  {
+    model: 2,
+    mini: true,
+    name: "MiniFASNetV1SE",
+    file: "4_0_0_80x80_MiniFASNetV1SE.onnx",
+    zoom: 4,
+  },
 ];
+const crops: View[] = [
+  { name: "×1", model: 0, zoom: 1 },
+  { name: "×1,2", model: 0, zoom: 1.2 },
+  { name: "×1,5", model: 0, zoom: 1.5 },
+  { name: "×2", model: 0, zoom: 2 },
+  { name: "Carré ×1,2", model: 0, zoom: 1.2, square: true },
+];
+
+function Preview({ image }: { image?: ImageData }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const ctx = ref.current?.getContext("2d");
+    if (image) ctx?.putImageData(image, 0, 0);
+    else ctx?.clearRect(0, 0, 128, 128);
+  }, [image]);
+  return <canvas ref={ref} width={128} height={128} aria-hidden="true" />;
+}
+
 const green = "#22e88c",
   red = "#ff707e";
 function tone(p: number) {
@@ -36,19 +75,22 @@ async function evaluate(
   frame: HTMLCanvasElement,
   small: CanvasRenderingContext2D,
   [x, y, w, h]: number[],
-  zoom: number,
+  { model, zoom, square }: View,
 ) {
-  const mini = zoom !== 1,
+  const mini = models[model].mini,
     size = mini ? 80 : 128,
     plane = size * size;
   // Expand around the detected face and shift the crop back inside the frame.
-  const factor = Math.min(zoom, frame.width / w, frame.height / h);
-  const cw = w * factor,
-    ch = h * factor;
+  const baseW = square ? Math.max(w, h) : w;
+  const baseH = square ? Math.max(w, h) : h;
+  const factor = Math.min(zoom, frame.width / baseW, frame.height / baseH);
+  const cw = baseW * factor,
+    ch = baseH * factor;
   const left = Math.max(0, Math.min(frame.width - cw, x + (w - cw) / 2));
   const top = Math.max(0, Math.min(frame.height - ch, y + (h - ch) / 2));
   small.drawImage(frame, left, top, cw, ch, 0, 0, size, size);
-  const pixels = small.getImageData(0, 0, size, size).data;
+  const image = small.getImageData(0, 0, size, size);
+  const pixels = image.data;
   const data = new Float32Array(plane * 3);
   // MiniFASNet expects raw BGR, MN3 expects normalized RGB.
   for (let c = 0; c < 3; c++)
@@ -70,16 +112,34 @@ async function evaluate(
   // MN3 returns probabilities. MiniFASNet returns logits with live at index 1.
   if (!mini) {
     if (values[0] < 0 || values[0] > 1) throw Error("Score MN3 invalide");
-    return values[0];
+    return { score: values[0], image, limited: factor < zoom };
   }
   const max = Math.max(...values);
   const exp = Array.from(values, (n) => Math.exp(n - max));
-  return exp[1] / (exp[0] + exp[1] + exp[2]);
+  return {
+    score: exp[1] / (exp[0] + exp[1] + exp[2]),
+    image,
+    limited: factor < zoom,
+  };
 }
 
 export default function LivenessLab() {
   const video = useRef<HTMLVideoElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
+  const [views, setViews] = useState<View[]>(crops);
+  const selection = useRef({ views, revision: 0 });
+  function select(next: View[]) {
+    if (next === selection.current.views) return;
+    selection.current = {
+      views: next,
+      revision: selection.current.revision + 1,
+    };
+    setViews(next);
+    show({
+      ...neutral,
+      label: active ? "Analyse en cours…" : "Caméra arrêtée",
+    });
+  }
   const [active, start] = useState(false);
   const [result, show] = useState({ ...neutral, label: "Caméra arrêtée" });
   useEffect(() => {
@@ -112,16 +172,21 @@ export default function LivenessLab() {
           await face.nets.tinyFaceDetector.loadFromUri("/models/face-api");
         if (stopped) return;
 
-        for (const model of models) {
-          error = "Impossible de charger " + model.name;
-          show({ ...neutral, label: "Chargement de " + model.name + "…" });
-          sessions.push(
-            await ort.InferenceSession.create("/models/" + model.file, {
-              executionProviders: ["wasm"],
-            }),
-          );
-          if (stopped) return;
+        async function loadModels(count: number) {
+          while (sessions.length < count && !stopped) {
+            const model = models[sessions.length];
+            error = "Impossible de charger " + model.name;
+            show({ ...neutral, label: "Chargement de " + model.name + "…" });
+            sessions.push(
+              await ort.InferenceSession.create("/models/" + model.file, {
+                executionProviders: ["wasm"],
+              }),
+            );
+            if (stopped) return;
+          }
         }
+        await loadModels(1);
+        if (stopped) return;
         error =
           "Caméra inaccessible. Vérifiez les autorisations et la connexion HTTPS.";
         show({ ...neutral, label: "Ouverture de la caméra…" });
@@ -143,7 +208,21 @@ export default function LivenessLab() {
         });
         let last: number[] | undefined;
         let scores: number[][] = [];
+        let revision = -1;
         while (!stopped) {
+          const current = selection.current;
+          const variants = current.views;
+          const comparingCrops = variants === crops;
+          if (revision !== current.revision) {
+            revision = current.revision;
+            scores = [];
+            last = undefined;
+            pen.clearRect(0, 0, canvas.width, canvas.height);
+            await loadModels(comparingCrops ? 1 : models.length);
+            if (stopped) return;
+            if (current !== selection.current) continue;
+            error = "Analyse interrompue. Relancez le test.";
+          }
           const w = v.videoWidth,
             h = v.videoHeight;
           if (w !== frame.width || h !== frame.height) {
@@ -155,7 +234,11 @@ export default function LivenessLab() {
           ctx.drawImage(v, 0, 0, w, h);
           const faces = await face.detectAllFaces(frame, options);
           if (stopped) return;
-          let state = { ...neutral };
+          let state = {
+            ...neutral,
+            previews: [] as ImageData[],
+            limited: [] as boolean[],
+          };
           let rect: number[] | undefined;
           if (faces.length === 1) {
             const b = faces[0].box;
@@ -175,21 +258,36 @@ export default function LivenessLab() {
               state.label = "Rapprochez-vous";
             } else {
               const sample: number[] = [];
-              for (const [i, model] of models.entries()) {
-                sample.push(
-                  await evaluate(sessions[i], frame, small, rect, model.zoom),
+              for (const view of variants) {
+                const prediction = await evaluate(
+                  sessions[view.model],
+                  frame,
+                  small,
+                  rect,
+                  view,
                 );
                 if (stopped) return;
+                if (current !== selection.current) break;
+                sample.push(prediction.score);
+                if (comparingCrops) {
+                  state.previews.push(prediction.image);
+                  state.limited.push(prediction.limited);
+                }
               }
+              if (current !== selection.current) continue;
               scores.push(sample);
               if (scores.length > 3) scores.shift();
-              state.values = models.map(
+              state.values = variants.map(
                 (_, i) =>
                   scores.reduce((sum, row) => sum + row[i], 0) / scores.length,
               );
               state.ready = scores.length === 3;
               state.label = "Analyse en cours";
-              if (state.ready) {
+              if (comparingCrops) {
+                state.label = state.ready
+                  ? "MN3 · Moyenne sur 3 images"
+                  : "MN3 · Analyse en cours";
+              } else if (state.ready) {
                 const colors = state.values.map(tone);
                 state.label = "Résultat incertain";
                 if (colors.every((c) => c === green)) {
@@ -208,6 +306,7 @@ export default function LivenessLab() {
               ? "Plusieurs visages détectés"
               : "Aucun visage détecté";
           }
+          if (current !== selection.current) continue;
           last = rect;
           pen.clearRect(0, 0, w, h);
           if (rect) {
@@ -242,7 +341,7 @@ export default function LivenessLab() {
     };
   }, [active]);
   return (
-    <section className="mn3-lab">
+    <section className={views === crops ? "mn3-lab mn3-cropping" : "mn3-lab"}>
       <div className="mn3-stage">
         <video ref={video} muted playsInline />
         <canvas ref={overlay} aria-hidden="true" />
@@ -250,30 +349,65 @@ export default function LivenessLab() {
       </div>
       <div className="mn3-controls">
         <h1>Test de vivacité faciale</h1>
+        <div className="mn3-mode" role="group" aria-label="Comparaison">
+          <button
+            type="button"
+            aria-pressed={views === crops}
+            onClick={() => select(crops)}
+          >
+            Cadrages MN3
+          </button>
+          <button
+            type="button"
+            aria-pressed={views === models}
+            onClick={() => select(models)}
+          >
+            3 modèles
+          </button>
+        </div>
         <div className="mn3-result">
           <strong role="status" style={{ color: result.color }}>
             {result.label}
           </strong>
 
-          {models.map(({ name }, i) => {
-            const p = result.values[i];
-            const color = result.ready ? tone(p) : neutral.color;
-            return (
-              <div className="lab-score" key={name}>
-                <span>{name}</span>
-                <div aria-hidden="true">
-                  <i
-                    style={{ width: (p ?? 0) * 100 + "%", background: color }}
-                  />
+          <div className={views === crops ? "mn3-previews" : "mn3-bars"}>
+            {views.map(({ name }, i) => {
+              const p = result.values[i];
+              const color = result.ready ? tone(p) : neutral.color;
+              return (
+                <div
+                  className={views === crops ? "mn3-preview" : "lab-score"}
+                  key={name}
+                >
+                  {views === crops && <Preview image={result.previews[i]} />}
+                  <span>
+                    {name}
+                    {result.limited[i] && "*"}
+                  </span>
+                  {views === models && (
+                    <div aria-hidden="true">
+                      <i
+                        style={{
+                          width: (p ?? 0) * 100 + "%",
+                          background: color,
+                        }}
+                      />
+                    </div>
+                  )}
+                  <output aria-label={name} aria-live="off" style={{ color }}>
+                    {p === undefined
+                      ? "—"
+                      : (p * 100).toFixed(1).replace(".", ",") + " %"}
+                  </output>
                 </div>
-                <output aria-label={name} aria-live="off" style={{ color }}>
-                  {p === undefined
-                    ? "—"
-                    : (p * 100).toFixed(1).replace(".", ",") + " %"}
-                </output>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+          {result.limited.includes(true) && (
+            <small>
+              * Cadrage limité par les bords de l’image. Reculez légèrement.
+            </small>
+          )}
         </div>
         <button
           type="button"
@@ -287,14 +421,25 @@ export default function LivenessLab() {
         </button>
       </div>
       <div className="mn3-help">
+        {views === crops ? (
+          <p>
+            Chaque miniature montre la dernière image analysée par MN3. Le cadre
+            ×1 correspond au visage détecté. Les autres incluent davantage de
+            contexte. Le carré conserve les proportions du visage. Les scores
+            utilisent les mêmes images et les couleurs indiquent les seuils
+            expérimentaux de 20 % et 80 %.
+          </p>
+        ) : (
+          <p>
+            Chaque score de vivacité porte sur les trois mêmes images. Le cadre
+            devient vert si les trois scores atteignent 80 %, rouge si tous sont
+            à 20 % ou moins. Sinon, il reste orange. Ces seuils sont
+            expérimentaux.
+          </p>
+        )}
         <p>
-          Chaque score de vivacité porte sur les trois mêmes images. Le cadre
-          devient vert si les trois scores atteignent 80 %, rouge si tous sont à
-          20 % ou moins. Sinon, il reste orange. Ces seuils sont expérimentaux.
-        </p>
-        <p>
-          Les trois modèles analysent les images sur cet appareil. Aucune image
-          transmise ou enregistrée. Aucun pointage.
+          Analyse locale sur cet appareil. Aucune image transmise ou
+          enregistrée. Aucun pointage.
         </p>
       </div>
     </section>
