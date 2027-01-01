@@ -187,3 +187,15 @@
     font-size: 12px;
   }
 }
+.mn3-preview small {
+  color: #a3c9c2;
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  .mn3-lab.mn3-cropping .mn3-stage {
+    height: clamp(122px, calc(100svh - 535px), 38svh);
+  }
+  .mn3-mode button {
+    min-height: 40px;
+  }
+}
