@@ -116,3 +116,74 @@
     gap: 3px;
   }
 }
+.mn3-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: #e5efeb;
+  padding: 3px;
+  border-radius: 13px;
+}
+.mn3-mode button {
+  min-height: 42px;
+  font-size: 14px;
+  padding: 0 4px;
+}
+.mn3-mode button[aria-pressed="false"] {
+  color: #244c44;
+  background: transparent;
+}
+.mn3-bars {
+  display: grid;
+  gap: 5px;
+}
+.mn3-previews {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.mn3-preview {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 4px;
+  text-align: center;
+  font-size: clamp(12px, 3.3vw, 15px);
+}
+.mn3-preview canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 7px;
+  background: #23443e;
+}
+.mn3-preview output {
+  font-weight: 700;
+  white-space: nowrap;
+}
+.mn3-preview span {
+  color: #d1e7e0;
+}
+@media (max-width: 600px) {
+  .mn3-lab .mn3-stage {
+    height: clamp(140px, calc(100svh - 445px), 48svh);
+  }
+  .mn3-cropping .mn3-stage {
+    height: clamp(125px, calc(100svh - 500px), 42svh);
+  }
+  .mn3-previews {
+    gap: 3px;
+  }
+  .mn3-cropping .mn3-result {
+    padding: 7px;
+  }
+}
+@media (max-width: 380px), (orientation: landscape) and (max-height: 540px) {
+  .mn3-previews {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .mn3-preview canvas {
+    max-width: 68px;
+    justify-self: center;
+  }
+  .mn3-mode button {
+    font-size: 12px;
+  }
+}
