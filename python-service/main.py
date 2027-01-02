@@ -5,6 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import uvicorn
 from passive import verify_passive
+from active import MODEL_NAME, landmarker, start_challenge, finish_challenge
+from utils import get_opencv_models
 
 from utils import (
     decode_base64_image,
@@ -53,6 +55,38 @@ class PassiveRequest(Profiles):
     frames: List[Annotated[str, Field(max_length=200_000)]] = Field(min_length=3, max_length=3)
 
 
+class ChallengeStartRequest(Profiles):
+    image: Annotated[str, Field(max_length=200_000)]
+
+
+class ChallengeFinishRequest(BaseModel):
+    challenge_id: Annotated[str, Field(min_length=20, max_length=128)]
+    frames: List[Annotated[str, Field(max_length=200_000)]] = Field(min_length=8, max_length=12)
+
+
+@app.on_event("startup")
+def warm_active_models():
+    # Fails at startup rather than silently falling back to passive validation.
+    landmarker()
+    get_opencv_models()
+
+
+@app.post("/challenge/start")
+def challenge_start(req: ChallengeStartRequest):
+    try:
+        return start_challenge(req.image, [item.model_dump() for item in req.known_faces], req.threshold or 0.55)
+    except ValueError as error:
+        return {"match": False, "liveness_verified": False, "message": str(error), "livenessRejected": True}
+
+
+@app.post("/challenge/finish")
+def challenge_finish(req: ChallengeFinishRequest):
+    try:
+        return finish_challenge(req.challenge_id, req.frames)
+    except ValueError as error:
+        return {"match": False, "liveness_verified": False, "message": str(error), "confidence": 0.0}
+
+
 @app.get("/")
 @app.get("/health")
 def health_check():
@@ -62,6 +96,8 @@ def health_check():
         "service": "face-recognition-ai",
         "engine": "opencv_yunet_sface",
         "passive_model": "MiniFASNetV1SE",
+        "liveness_model": MODEL_NAME,
+        "challenge_ready": True,
     }
 
 
