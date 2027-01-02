@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from utils import decode_base64_image, describe_face, verify_face_match, ensure_ascii_safe_model_path
+from prepare_mediapipe import prepare
 
 MODEL_PATH = Path(__file__).parent / "models" / "face_landmarker.task"
 MODEL_NAME = "MediaPipeFaceLandmarker"
@@ -46,8 +47,9 @@ _landmarker_lock = Lock()
 def landmarker():
     # Lazy import: enrollment and the existing passive lab still work independently.
     import mediapipe as mp
-    if not MODEL_PATH.is_file():
-        raise RuntimeError("Modèle MediaPipe absent. Exécutez python prepare_mediapipe.py.")
+    # Native Render installs requirements without invoking the Docker build.
+    # Validate or download the pinned bundle during startup, never during a scan.
+    prepare()
     path = ensure_ascii_safe_model_path(str(MODEL_PATH), MODEL_PATH.name)
     return mp.tasks.vision.FaceLandmarker.create_from_options(
         mp.tasks.vision.FaceLandmarkerOptions(

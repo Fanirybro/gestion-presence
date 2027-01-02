@@ -85,7 +85,11 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8000 --workers 1
 Dans un environnement virtuel existant avec `opencv-python-headless`, désinstaller
 ce paquet avant d’installer `opencv-contrib-python` (les deux fournissent `cv2`).
 Au démarrage, YuNet, SFace et MediaPipe sont chargés une seule fois. Le modèle
-Face Landmarker est stocké dans `models/face_landmarker.task`.
+Face Landmarker est stocké dans `models/face_landmarker.task`. Sur Render
+(natif Python), le démarrage vérifie son empreinte et télécharge le bundle
+si nécessaire, avant que le service accepte les requêtes. Le fichier
+`python-service/.python-version` fixe la branche Python 3.12 pour éviter
+les incompatibilités de roues binaires sur le runtime natif.
 La réponse de `/health` doit contenir `liveness_model: MediaPipeFaceLandmarker`
 et `challenge_ready: true`. Sur Render, lancer **un seul processus et une seule
 instance** du microservice : les challenges expirent au bout de 25 secondes et
@@ -109,6 +113,6 @@ Aucune nouvelle comparaison SFace n’est effectuée lors du mouvement.
 Vérifier sur la webcam réelle les deux directions (le retour vidéo est en
 miroir, l’image transmise ne l’est pas), les seuils, l’ergonomie et les délais.
 Le suivi de position n’authentifie pas l’identité des images de rotation ; la
-méthode bloque les photos statiques mais ne garantit pas le rejet des appels
-vidéo interactifs. L’ancienne route passive et le laboratoire
+méthode rejette les photos immobiles testées, mais ne garantit pas le rejet
+de photos manipulées ou d’appels vidéo interactifs. L’ancienne route passive et le laboratoire
 `/kiosk/test-vivacite` restent indépendants, à des fins de comparaison.
