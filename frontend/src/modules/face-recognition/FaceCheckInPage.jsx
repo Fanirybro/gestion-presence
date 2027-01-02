@@ -44,6 +44,32 @@ const playBeep = (freq = 600, duration = 0.1) => {
   }
 };
 
+// The preview is mirrored, so anatomical left also appears on screen-left.
+// A single movement from front to three-quarter view demonstrates the gesture, then holds.
+function HeadTurnCue({ turnLeft }) {
+  const Arrow = turnLeft ? ArrowLeft : ArrowRight;
+  return (
+    <div className={`face-turn-cue ${turnLeft ? "left" : "right"}`} aria-hidden="true">
+      <svg className="face-turn-demo" viewBox="0 0 88 88" fill="none"
+        stroke="currentColor" strokeWidth="3.3" strokeLinecap="round" strokeLinejoin="round">
+        <g className="face-turn-front">
+          <path d="M30 68c-10 3-15 8-17 15M58 68c10 3 15 8 17 15M32 63v9m24-9v9" />
+          <path d="M44 10C28 10 21 22 21 37v7c0 16 10 27 23 27s23-11 23-27v-7C67 22 60 10 44 10Z" />
+          <path d="M32 35h3m18 0h3M44 39l-3 9h5M37 57c4 2 10 2 14 0" />
+        </g>
+        <g transform={turnLeft ? undefined : "translate(88 0) scale(-1 1)"}>
+          <g className="face-turn-profile">
+            <path d="M29 66v7m24-10v10M29 73c-9 2-15 6-17 10m41-10c12 1 20 6 23 10" />
+            <path d="M45 10C29 10 20 22 20 39l-1 7 3 10c4 11 14 16 22 14 12-3 21-11 25-26 1-3 1-8 0-12C66 18 57 10 45 10Z" />
+            <path d="M25 36h3m12 0h5M32 39l-5 10h6m-4 9c6 2 11 1 15-1M60 38c6-5 9 3 5 9l-4 5" />
+          </g>
+        </g>
+      </svg>
+      <Arrow className="face-turn-arrow" strokeWidth={3.4} />
+    </div>
+  );
+}
+
 export default function FaceCheckInPage() {
   const {
     isKiosk,
@@ -376,7 +402,7 @@ export default function FaceCheckInPage() {
   const turnLeft = captureStep?.direction === "left";
   const hidePreview = verifying || cameraModal !== null;
   const cameraStatus = verifying ? "Identification et vérification du mouvement…"
-    : rotating ? `Tournez légèrement la tête à ${turnLeft ? "gauche" : "droite"} et maintenez`
+    : rotating ? `Tournez légèrement à ${turnLeft ? "gauche" : "droite"} et maintenez`
     : countdown !== null ? "Gardez le visage centré"
     : captureStep?.phase === "prepare" ? "Regardez de face"
     : faceAlignment.message;
@@ -435,6 +461,7 @@ export default function FaceCheckInPage() {
                 {!hidePreview && (
                   <>
                     <div className={rotating ? "face-reticle turning" : reticleClass} />
+                    {rotating && <HeadTurnCue turnLeft={turnLeft} />}
                     {countdown !== null && (
                       <div className="face-countdown" role="timer" aria-live="polite">
                         {countdown}
@@ -442,7 +469,6 @@ export default function FaceCheckInPage() {
                     )}
                     <div className="face-camera-prompt">
                       <span role="status" className={`face-camera-prompt-label ${rotating ? "face-rotation-prompt" : ""}`}>
-                        {rotating && (turnLeft ? <ArrowLeft size={30} aria-hidden="true" /> : <ArrowRight size={30} aria-hidden="true" />)}
                         {cameraStatus}
                       </span>
                       {rotating && (
