@@ -1,9 +1,11 @@
 """Active head-turn challenge. Only the first capture is identified with SFace."""
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from functools import lru_cache
 from math import atan2, degrees, hypot
 from pathlib import Path
 import hashlib
+import re
 import secrets
 from threading import Lock
 from time import monotonic
@@ -38,9 +40,16 @@ class Challenge:
     result: dict
     expires: float
 
+@dataclass(frozen=True)
+class DeferredChallenge:
+    image_digest: str
+    direction: str
+    expires: float
+
 _challenges = {}
 _challenges_lock = Lock()
 _landmarker_lock = Lock()
+_inference_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="facial-analysis")
 
 
 @lru_cache(maxsize=1)
@@ -138,32 +147,87 @@ def start_challenge(image, known_faces, threshold):
     if not result["match"]:
         return {**result, "challenge_required": False, "liveness_verified": False}
     direction = secrets.choice(("left", "right"))
+    challenge_id = store_challenge(Challenge(initial_pose, direction, result, monotonic() + TTL_SECONDS))
+    return {**result, "challenge_required": True, "challenge_id": challenge_id,
+            "direction": direction, "expires_in": TTL_SECONDS}
+
+
+def store_challenge(challenge):
     challenge_id = secrets.token_urlsafe(32)
-    now = monotonic()
     with _challenges_lock:
+        now = monotonic()
         expired = [key for key, value in _challenges.items() if value.expires <= now]
         for key in expired:
             del _challenges[key]
         if len(_challenges) >= MAX_CHALLENGES:
             raise RuntimeError("Service de vivacité occupé. Réessayez.")
-        _challenges[challenge_id] = Challenge(initial_pose, direction, result, now + TTL_SECONDS)
-    return {**result, "challenge_required": True, "challenge_id": challenge_id,
+        _challenges[challenge_id] = challenge
+    return challenge_id
+
+
+def take_challenge(challenge_id, expected_type):
+    # Consume before inference, including failures and concurrent requests.
+    with _challenges_lock:
+        challenge = _challenges.get(challenge_id)
+        if isinstance(challenge, expected_type):
+            del _challenges[challenge_id]
+        else:
+            challenge = None
+    if challenge is None or monotonic() >= challenge.expires:
+        raise ValueError("Challenge expiré ou déjà utilisé. Recommencez le pointage.")
+    return challenge
+
+
+def reserve_challenge(image_digest):
+    """Commit to the frontal capture before revealing direction, without inference."""
+    if not re.fullmatch(r"[a-f0-9]{64}", image_digest):
+        raise ValueError("Empreinte de capture invalide.")
+    direction = secrets.choice(("left", "right"))
+    challenge_id = store_challenge(DeferredChallenge(image_digest, direction, monotonic() + TTL_SECONDS))
+    return {"challenge_required": True, "challenge_id": challenge_id,
             "direction": direction, "expires_in": TTL_SECONDS}
 
 
+def complete_challenge(challenge_id, image, frames, known_faces, threshold):
+    challenge = take_challenge(challenge_id, DeferredChallenge)
+    if not secrets.compare_digest(hashlib.sha256(image.encode("utf-8")).hexdigest(), challenge.image_digest):
+        raise ValueError("La capture frontale a changé. Recommencez le pointage.")
+    if not MIN_FRAMES <= len(frames) <= MAX_FRAMES:
+        raise ValueError("Séquence de rotation incomplète.")
+    initial = decode_base64_image(image)
+
+    def identify():
+        embedding, _ = describe_face(initial, require_single=True)
+        return verify_face_match(embedding, known_faces, threshold)
+
+    def check_rotation():
+        pose = detect_pose(initial)
+        if abs(pose.yaw) > FRONTAL_LIMIT:
+            raise ValueError("Regardez la caméra de face avant de commencer.")
+        validate_rotation(pose, challenge.direction, rotation_samples(frames))
+
+    # Both jobs start only after capture ends; the models have independent locks.
+    identity = _inference_pool.submit(identify)
+    rotation = _inference_pool.submit(check_rotation)
+    wait((identity, rotation))
+    rotation.result()  # A rejected motion never returns a successful match.
+    try:
+        result = identity.result()
+    except ValueError as error:
+        return {"match": False, "liveness_verified": True, "confidence": 0.0, "message": str(error)}
+    return {**result, "liveness_verified": True}
+
+
+def rotation_samples(frames):
+    for value in frames:
+        image = decode_base64_image(value)
+        yield detect_pose(image), hashlib.sha256(image.tobytes()).digest()
+
+
 def finish_challenge(challenge_id, frames):
-    # Consume before inference, including failures and concurrent requests.
-    with _challenges_lock:
-        challenge = _challenges.pop(challenge_id, None)
-    if challenge is None or monotonic() >= challenge.expires:
-        raise ValueError("Challenge expiré ou déjà utilisé. Recommencez le pointage.")
+    challenge = take_challenge(challenge_id, Challenge)
     if not MIN_FRAMES <= len(frames) <= MAX_FRAMES:
         raise ValueError("Séquence de rotation incomplète.")
 
-    def samples():
-        for value in frames:
-            image = decode_base64_image(value)
-            yield detect_pose(image), hashlib.sha256(image.tobytes()).digest()
-
-    validate_rotation(challenge.pose, challenge.direction, samples())
+    validate_rotation(challenge.pose, challenge.direction, rotation_samples(frames))
     return {**challenge.result, "liveness_verified": True}

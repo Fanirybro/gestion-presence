@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import uvicorn
 from passive import verify_passive
-from active import MODEL_NAME, landmarker, start_challenge, finish_challenge
+from active import MODEL_NAME, landmarker, start_challenge, finish_challenge, reserve_challenge, complete_challenge
 from utils import get_opencv_models
 
 from utils import (
@@ -64,6 +64,14 @@ class ChallengeFinishRequest(BaseModel):
     frames: List[Annotated[str, Field(max_length=200_000)]] = Field(min_length=8, max_length=12)
 
 
+class ChallengeReserveRequest(BaseModel):
+    image_digest: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class ChallengeCompleteRequest(ChallengeFinishRequest, Profiles):
+    image: Annotated[str, Field(max_length=200_000)]
+
+
 @app.on_event("startup")
 def warm_active_models():
     # Fails at startup rather than silently falling back to passive validation.
@@ -87,6 +95,23 @@ def challenge_finish(req: ChallengeFinishRequest):
         return {"match": False, "liveness_verified": False, "message": str(error), "confidence": 0.0}
 
 
+@app.post("/challenge/reserve")
+def challenge_reserve(req: ChallengeReserveRequest):
+    try:
+        return reserve_challenge(req.image_digest)
+    except ValueError as error:
+        return {"challenge_required": False, "message": str(error)}
+
+
+@app.post("/challenge/complete")
+def challenge_complete(req: ChallengeCompleteRequest):
+    try:
+        return complete_challenge(req.challenge_id, req.image, req.frames,
+                                  [item.model_dump() for item in req.known_faces], req.threshold or 0.55)
+    except ValueError as error:
+        return {"match": False, "liveness_verified": False, "message": str(error), "confidence": 0.0}
+
+
 @app.get("/")
 @app.get("/health")
 def health_check():
@@ -98,6 +123,7 @@ def health_check():
         "passive_model": "MiniFASNetV1SE",
         "liveness_model": MODEL_NAME,
         "challenge_ready": True,
+        "deferred_challenge_ready": True,
     }
 
 

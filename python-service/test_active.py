@@ -1,3 +1,5 @@
+import hashlib
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 from dataclasses import replace
@@ -106,6 +108,76 @@ class ActiveChallengeTest(unittest.TestCase):
         self.assertFalse(result["match"])
         self.assertFalse(result["challenge_required"])
         self.assertFalse(active._challenges)
+
+    def reserve(self, image="front"):
+        with patch("active.secrets.choice", return_value="left"):
+            return active.reserve_challenge(hashlib.sha256(image.encode()).hexdigest())
+
+    @patch("active.decode_base64_image")
+    @patch("active.detect_pose")
+    @patch("active.describe_face")
+    def test_deferred_capture_and_parallel_inference(self, identify, detect, decode):
+        reservation = self.reserve()
+        self.assertTrue(reservation["challenge_required"])
+        self.assertNotIn("user_id", reservation)
+        identify.assert_not_called()
+        detect.assert_not_called()
+        decode.assert_not_called()
+        # Both threads must reach this barrier independently; serial inference fails.
+        barrier = Barrier(2, timeout=5)
+        angles = iter([0, 0, 4, 8, 15, 20, 25, 26, 27])
+        def pose(image):
+            angle = next(angles)
+            if int(image[0, 0, 0]) == 0:
+                barrier.wait()
+            return replace(self.front, yaw=angle)
+        def embedding(image, require_single):
+            self.assertEqual(int(image[0, 0, 0]), 0)
+            self.assertTrue(require_single)
+            barrier.wait()
+            return [1.0, 0.0], 0.0
+        decode.side_effect = lambda value: np.full((2, 2, 3), 0 if value == "front" else int(value), dtype=np.uint8)
+        detect.side_effect = pose
+        identify.side_effect = embedding
+        result = active.complete_challenge(reservation["challenge_id"], "front",
+            [str(i) for i in range(1, 9)], [{"user_id": 42, "embedding": [1.0, 0.0]}], 0.55)
+        self.assertTrue(result["liveness_verified"])
+        self.assertEqual(result["user_id"], 42)
+        identify.assert_called_once()
+        self.assertEqual(detect.call_count, 9)
+        with self.assertRaisesRegex(ValueError, "déjà utilisé"):
+            active.complete_challenge(reservation["challenge_id"], "front", ["1"] * 8, [], 0.55)
+
+    @patch("active.decode_base64_image")
+    def test_deferred_image_commitment_and_expiration(self, decode):
+        reservation = self.reserve()
+        with self.assertRaisesRegex(ValueError, "capture frontale a changé"):
+            active.complete_challenge(reservation["challenge_id"], "replaced", ["1"] * 8, [], 0.55)
+        with self.assertRaisesRegex(ValueError, "déjà utilisé"):
+            active.complete_challenge(reservation["challenge_id"], "front", ["1"] * 8, [], 0.55)
+        reservation = self.reserve()
+        with patch("active.monotonic", return_value=active.monotonic() + 100):
+            with self.assertRaisesRegex(ValueError, "expiré"):
+                active.complete_challenge(reservation["challenge_id"], "front", ["1"] * 8, [], 0.55)
+        decode.assert_not_called()
+
+    @patch("active.decode_base64_image")
+    @patch("active.detect_pose")
+    @patch("active.describe_face")
+    def test_deferred_requires_both_checks(self, identify, detect, decode):
+        identify.return_value = ([1.0, 0.0], 0)
+        decode.side_effect = lambda value: np.full((2, 2, 3), 0 if value == "front" else int(value), dtype=np.uint8)
+        known = [{"user_id": 42, "embedding": [1.0, 0.0]}]
+        reservation = self.reserve()
+        detect.return_value = self.front
+        with self.assertRaisesRegex(ValueError, "Mouvement non validé"):
+            active.complete_challenge(reservation["challenge_id"], "front", ["1"] * 8, known, 0.55)
+        reservation = self.reserve()
+        detect.side_effect = [self.front] + [pose for pose, _ in self.samples([0, 4, 8, 15, 20, 25, 26, 27])]
+        unknown = active.complete_challenge(reservation["challenge_id"], "front",
+            [str(i) for i in range(1, 9)], [{"user_id": 42, "embedding": [0.0, 1.0]}], 0.55)
+        self.assertTrue(unknown["liveness_verified"])
+        self.assertFalse(unknown["match"])
 
 
 if __name__ == "__main__":
