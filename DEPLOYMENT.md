@@ -69,25 +69,50 @@ node migrate.js --absences-organisation
 node migrate.js --remove-matricule
 ```
 
-### Borne expérimentale MiniFASNetV1SE
+### Borne faciale : challenge actif avec MediaPipe
 
-Déployer le service Python de cette branche avant de tester la borne. Docker
-exécute `python prepare_v1se.py` au build. Hors Docker, exécuter cette commande
-dans `python-service` avant de démarrer Uvicorn. Le script vérifie le SHA-384
-de [l’export ONNX Apache 2.0](https://github.com/QingHeYang/Silent-Face-Anti-Spoofing-onnx/tree/584d4421d7ac42c59e640796f46e886b0095367a).
+Déployer le microservice Python avant le backend Express et le frontend React.
+Docker installe les dépendances et télécharge le modèle officiel Face Landmarker
+(version 1) avec vérification SHA-256. Hors Docker, avec Python 3.11 ou 3.12 :
+
+```bash
+cd python-service
+python -m pip install -r requirements.txt
+python prepare_mediapipe.py
+python -m uvicorn main:app --host 0.0.0.0 --port 8000 --workers 1
+```
+
+Dans un environnement virtuel existant avec `opencv-python-headless`, désinstaller
+ce paquet avant d’installer `opencv-contrib-python` (les deux fournissent `cv2`).
+Au démarrage, YuNet, SFace et MediaPipe sont chargés une seule fois. Le modèle
+Face Landmarker est stocké dans `models/face_landmarker.task`. Sur Render
+(natif Python), le démarrage vérifie son empreinte et télécharge le bundle
+si nécessaire, avant que le service accepte les requêtes. Le fichier
+`python-service/.python-version` fixe la branche Python 3.12 pour éviter
+les incompatibilités de roues binaires sur le runtime natif.
+La réponse de `/health` doit contenir `liveness_model: MediaPipeFaceLandmarker`
+et `challenge_ready: true`. Sur Render, lancer **un seul processus et une seule
+instance** du microservice : les challenges expirent au bout de 25 secondes et
+sont conservés en mémoire, sans nouvelle table SQL.
+
 Configurer `PYTHON_SERVICE_URL` sur l’API de prévisualisation et vérifier que
-`VITE_API_URL` ne pointe pas vers l’ancienne API. Le déploiement Vercel seul
-ne met pas à jour Python. Les anciennes bornes peuvent continuer à utiliser
-`/verify` pendant la transition.
+`VITE_API_URL` ne pointe pas vers l’ancienne API. Les deux endpoints Python
+`/challenge/start` et `/challenge/finish` sont appelés par Express, et ce dernier
+signe le jeton de challenge avec le `SESSION_SECRET` existant et le lie à la
+session de borne. Un redémarrage de Python invalide les challenges en cours.
+L’enregistrement du pointage reste transactionnel et soumis aux permissions,
+créneaux et versions des profils.
 
-Sur `/kiosk`, le serveur appelle `/verify-passive` avec trois captures JPEG.
-Chaque image doit atteindre 0,80 pour la classe réelle et conserver la même
-identité. La mention « Photo ou vidéo suspectée » est réservée à trois scores
-inférieurs ou égaux à 0,20. Elle ne permet pas d’identifier un appareil. Les captures figées sont refusées. La colonne obligatoire
-`sens_rotation` conserve une valeur de compatibilité ignorée. Aucun changement
-SQL. La page `/kiosk/test-vivacite` reste indépendante, avec ses propres
-seuils et son détecteur local.
+Parcours : après trois secondes de cadrage, identification de l’image frontale
+avec YuNet/SFace, consigne aléatoire gauche/droite, puis douze captures sur
+environ 2,75 secondes pour MediaPipe. L’utilisateur maintient légèrement la
+rotation jusqu’à la fin. L’angle initial doit être proche de zéro et la
+rotation relative doit atteindre environ 22 degrés sur deux images distinctes.
+Aucune nouvelle comparaison SFace n’est effectuée lors du mouvement.
 
-Avant la production, mesurer les faux rejets et les fausses acceptations sur
-les appareils cibles. Le jeton à usage unique ne certifie pas l’origine des
-images. Une vidéo rejouée peut être acceptée.
+Vérifier sur la webcam réelle les deux directions (le retour vidéo est en
+miroir, l’image transmise ne l’est pas), les seuils, l’ergonomie et les délais.
+Le suivi de position n’authentifie pas l’identité des images de rotation ; la
+méthode rejette les photos immobiles testées, mais ne garantit pas le rejet
+de photos manipulées ou d’appels vidéo interactifs. L’ancienne route passive et le laboratoire
+`/kiosk/test-vivacite` restent indépendants, à des fins de comparaison.

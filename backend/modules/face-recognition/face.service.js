@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import pool from "../../config/database.js";
 import { applyDivisionFilter, assertOperationalScope, assertPersonnelDivisionAccess } from "../../utils/divisionAccess.js";
 import { hasEffectivePermission, loadAccount } from "../../utils/account.js";
@@ -48,6 +49,65 @@ export function getPythonServiceUrl(env = process.env) {
   return url.replace(/\/+$/, "");
 }
 
+const ACTIVE_ENGINE = "MediaPipeFaceLandmarker";
+
+function challengeSignature(payload, { organisationId, actor, sessionId }) {
+  const secret = process.env.SESSION_SECRET;
+  if (!secret || secret.length < 32 || !sessionId) fail(503, "Session de borne indisponible.");
+  return createHmac("sha256", secret)
+    .update(JSON.stringify(["face-challenge-v1", String(organisationId), String(actor.id), sessionId, payload]))
+    .digest();
+}
+
+// Signed by Express only; stateless even when the API runs on Vercel.
+// This prevents a token obtained directly from the Python service from authorizing a pointage.
+function sealChallenge(data, context) {
+  const payload = Buffer.from(JSON.stringify(data)).toString("base64url");
+  return payload + "." + challengeSignature(payload, context).toString("base64url");
+}
+
+function openChallenge(token, context) {
+  const parts = token.split(".");
+  if (parts.length !== 2 || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) {
+    fail(400, "Challenge invalide. Recommencez le pointage.");
+  }
+  const [payload, signature] = parts;
+  const actual = Buffer.from(signature, "base64url");
+  const expected = challengeSignature(payload, context);
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+    fail(400, "Challenge invalide pour cette session. Recommencez le pointage.");
+  }
+  let data;
+  try { data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")); }
+  catch { fail(400, "Challenge invalide."); }
+  if (!data || !Number.isFinite(data.expires) || Date.now() >= data.expires) {
+    fail(400, "Challenge expiré. Recommencez le pointage.");
+  }
+  return data;
+}
+
+async function callActivePython(endpoint, payload) {
+  let response;
+  try {
+    response = await fetch(`${getPythonServiceUrl()}/challenge/${endpoint}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(35000),
+    });
+  } catch {
+    fail(503, "Le service biométrique est indisponible. Réessayez dans un instant.");
+  }
+  if (response.status === 404 || response.status === 405) {
+    fail(503, "Le serveur biométrique doit être mis à jour pour MediaPipe Face Landmarker.");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    fail(response.status >= 500 ? 503 : 422, "Analyse biométrique impossible. Réessayez.");
+  }
+  return data;
+}
+
 export class FaceService {
   static async checkPythonHealth() {
     const baseUrl = getPythonServiceUrl();
@@ -58,7 +118,7 @@ export class FaceService {
       });
       if (!response.ok) return { online: false, status: response.status, url: baseUrl };
       const data = await response.json();
-      return { online: true, ...data, passiveReady: data.passive_model === "MiniFASNetV1SE" };
+      return { online: true, ...data, passiveReady: data.passive_model === "MiniFASNetV1SE", challengeReady: data.liveness_model === ACTIVE_ENGINE && data.challenge_ready === true };
     } catch (error) {
       console.warn(`Health check échoué vers ${baseUrl}:`, error.message);
       return { online: false, error: error.message, url: baseUrl };
@@ -136,7 +196,8 @@ export class FaceService {
   }
 
   // Pointage par scan facial
-  static async checkIn(frames, { organisationId, actor }) {
+  static async startChallenge(image, context) {
+    const { organisationId, actor } = context;
     assertOperationalScope(actor);
     const params = [organisationId];
     const scope = applyDivisionFilter(actor, params);
@@ -158,53 +219,50 @@ export class FaceService {
       embedding: typeof r.face_embedding === "string" ? JSON.parse(r.face_embedding) : r.face_embedding,
     }));
 
-    // Vérification via Python
-    const baseUrl = getPythonServiceUrl();
-    let aiResponse;
-    try {
-      aiResponse = await fetch(`${baseUrl}/verify-passive`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          frames,
-          known_faces,
-          threshold: 0.55,
-        }),
-        signal: AbortSignal.timeout(35000),
-      });
-    } catch (fetchErr) {
-      console.error(`Échec appel POST ${baseUrl}/verify-passive:`, fetchErr);
-      const isTimeout = fetchErr.name === "TimeoutError" || fetchErr.name === "AbortError";
-      throw Object.assign(
-        new Error(
-          isTimeout
-            ? "Le service biométrique met du temps à répondre. Réessayez dans un instant."
-            : "Le service biométrique est injoignable. Réessayez dans un instant."
-        ),
-        { status: 503 }
-      );
+    // Identify the frontal capture once, before the random direction is revealed.
+    const result = await callActivePython("start", { image, known_faces, threshold: 0.55 });
+    if (result.match !== true || result.challenge_required !== true) {
+      return {
+        match: false,
+        livenessRejected: result.livenessRejected === true,
+        confidence: result.confidence || 0,
+        message: result.message || "Visage non reconnu ou confiance insuffisante.",
+      };
+    }
+    const profile = knownRows.find(row => String(row.personnel_id) === String(result.user_id));
+    if (!profile || !["left", "right"].includes(result.direction)
+      || typeof result.challenge_id !== "string" || !/^[A-Za-z0-9_-]{20,128}$/.test(result.challenge_id)) {
+      fail(503, "Réponse biométrique invalide.");
     }
 
-    if (aiResponse.status === 404 || aiResponse.status === 405) {
-      fail(503, "Pointage facial indisponible. Le serveur biométrique doit être mis à jour pour MiniFASNetV1SE.");
-    }
-    const verifyResult = await aiResponse.json().catch(() => ({}));
-    if (!aiResponse.ok) {
-      const msg = verifyResult.detail || verifyResult.message || "Erreur de vérification biométrique.";
-      throw Object.assign(new Error(msg), { status: aiResponse.status });
-    }
+    const challengeToken = sealChallenge({
+      challenge_id: result.challenge_id,
+      expires: Date.now() + 25_000,
+      profile_id: String(profile.id),
+      personnel_id: String(profile.personnel_id),
+      version: profile.version,
+    }, context);
+    return { challengeRequired: true, challengeToken, direction: result.direction };
+  }
 
+  // The Python challenge is single-use; no database table or API instance state.
+  static async checkIn(challengeToken, frames, context) {
+    const { organisationId, actor } = context;
+    assertOperationalScope(actor);
+    const signed = openChallenge(challengeToken, context);
+    const verifyResult = await callActivePython("finish", { challenge_id: signed.challenge_id, frames });
     if (verifyResult.liveness_verified !== true || verifyResult.match !== true) {
       return {
         match: false,
         livenessRejected: verifyResult.liveness_verified !== true,
         confidence: verifyResult.confidence || 0,
-        message: verifyResult.message || "Visage non reconnu ou confiance insuffisante.",
+        message: verifyResult.message || "Mouvement non validé. Recommencez.",
       };
     }
-
-    const matchedProfile = knownRows.find(row => String(row.personnel_id) === String(verifyResult.user_id));
-    if (!matchedProfile) return { match: false, message: "Visage non reconnu.", confidence: 0 };
+    if (String(verifyResult.user_id) !== signed.personnel_id) {
+      return { match: false, message: "Challenge facial incohérent. Recommencez.", confidence: 0 };
+    }
+    const matchedProfile = { id: signed.profile_id, personnel_id: signed.personnel_id, version: signed.version };
 
     return faceTransaction(organisationId, actor, "kiosk", async (client, current) => {
       const id = matchedProfile.personnel_id;
