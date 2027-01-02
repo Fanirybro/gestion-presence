@@ -18,6 +18,8 @@ import {
   AlertTriangle,
   X,
   LoaderCircle,
+  ArrowLeft,
+  ArrowRight,
 } from "lucide-react";
 import { useKioskMode, KioskSwitch, KioskExitModal, KioskClock } from "../../components/kiosk";
 import "./face-recognition.css";
@@ -204,18 +206,32 @@ export default function FaceCheckInPage() {
       const detection = await detectSingleFace(video);
       if (!cameraStillActive() || document.hidden || !detection ||
           !checkFaceAlignment(detection, video).isCentered) return;
-      const frames = [capture()];
+      // The frontal capture is the ONLY image sent for SFace identification.
+      const frontalImage = capture();
       playBeep(700);
+      setCaptureStep({ phase: "identify" });
+      let res = await faceApi.startChallenge(frontalImage);
+      if (!cameraStillActive() || document.hidden) return;
 
-      for (let i = 1; i < 3; i++) {
-        await new Promise(resolve => setTimeout(resolve, 180));
-        if (!cameraStillActive() || document.hidden) return;
-        frames.push(capture());
+      if (res.challengeRequired) {
+        const { direction, challengeToken } = res;
+        if (!challengeToken || !["left", "right"].includes(direction)) {
+          throw new Error("Challenge biométrique indisponible.");
+        }
+        // Capture the neutral starting frame BEFORE revealing the direction.
+        const frames = [capture()];
+        setCaptureStep({ phase: "rotate", direction, progress: 0 });
+        playBeep(620);
+        for (let i = 1; i < 12; i++) {
+          await new Promise(resolve => setTimeout(resolve, 250));
+          if (!cameraStillActive() || document.hidden) return;
+          frames.push(capture());
+          setCaptureStep({ phase: "rotate", direction, progress: i / 11 });
+        }
+        setCaptureStep({ phase: "verify" });
+        res = await faceApi.checkIn(challengeToken, frames);
       }
-
-      setCaptureStep({ phase: "verify" });
-      const res = await faceApi.checkIn(frames);
-      if (!cameraStillActive()) return;
+      if (!cameraStillActive() || document.hidden) return;
 
       const isRejected = res.rejected === true;
       const isSuccess = (res.match === true || res.status === "MATCH_FOUND") && !isRejected;
@@ -354,8 +370,13 @@ export default function FaceCheckInPage() {
   }`;
 
   const verifying = captureStep?.phase === "verify";
+  const identifying = captureStep?.phase === "identify";
+  const rotating = captureStep?.phase === "rotate";
+  const turnLeft = captureStep?.direction === "left";
   const hidePreview = verifying || cameraModal !== null;
-  const cameraStatus = verifying ? "Vérification en cours…"
+  const cameraStatus = verifying ? "Vérification du mouvement…"
+    : identifying ? "Identification du visage…"
+    : rotating ? `Tournez légèrement la tête à ${turnLeft ? "gauche" : "droite"} et maintenez`
     : countdown !== null ? "Gardez le visage centré"
     : captureStep?.phase === "prepare" ? "Regardez de face"
     : faceAlignment.message;
@@ -372,17 +393,17 @@ export default function FaceCheckInPage() {
           <>
             <div
               className={`face-status-pill ${
-                healthStatus?.pythonService?.passiveReady ? "online" : "offline"
+                healthStatus?.pythonService?.challengeReady ? "online" : "offline"
               }`}
               title={
                 healthStatus?.pythonService?.online
-                  ? healthStatus.pythonService.passiveReady ? "MiniFASNetV1SE" : "Serveur biométrique à mettre à jour"
+                  ? healthStatus.pythonService.challengeReady ? "MediaPipe Face Landmarker" : "Serveur biométrique à mettre à jour"
                   : "Service injoignable"
               }
             >
               <span className="dot" />
               <span>
-                {healthStatus?.pythonService?.passiveReady ? "Service actif" : healthStatus?.pythonService?.online ? "Mise à jour requise" : "Hors ligne"}
+                {healthStatus?.pythonService?.challengeReady ? "Service actif" : healthStatus?.pythonService?.online ? "Mise à jour requise" : "Hors ligne"}
               </span>
             </div>
 
@@ -413,14 +434,23 @@ export default function FaceCheckInPage() {
 
                 {!hidePreview && (
                   <>
-                    <div className={reticleClass} />
+                    <div className={rotating ? "face-reticle turning" : reticleClass} />
                     {countdown !== null && (
                       <div className="face-countdown" role="timer" aria-live="polite">
                         {countdown}
                       </div>
                     )}
                     <div className="face-camera-prompt">
-                      <span role="status" className="face-camera-prompt-label">{cameraStatus}</span>
+                      <span role="status" className={`face-camera-prompt-label ${rotating ? "face-rotation-prompt" : ""}`}>
+                        {rotating && (turnLeft ? <ArrowLeft size={30} aria-hidden="true" /> : <ArrowRight size={30} aria-hidden="true" />)}
+                        {cameraStatus}
+                      </span>
+                      {rotating && (
+                        <div className="face-rotation-progress" role="progressbar" aria-label="Progression de la capture de rotation"
+                          aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(captureStep.progress * 100)}>
+                          <div style={{ width: `${captureStep.progress * 100}%` }} />
+                        </div>
+                      )}
                     </div>
                   </>
                 )}

@@ -142,7 +142,7 @@ test("le laboratoire garde la caméra et les commandes visibles en portrait et p
   }
 });
 
-test("borne : recentrage, trois secondes puis caméra masquée jusqu'au résultat", async ({ page }) => {
+test("borne : recentrage, trois secondes, challenge puis caméra masquée jusqu'au résultat", async ({ page }) => {
   await prepare(page, { kiosk: true });
   await page.addInitScript(() => {
     navigator.mediaDevices.getUserMedia = async () => {
@@ -160,20 +160,28 @@ test("borne : recentrage, trois secondes puis caméra masquée jusqu'au résulta
       export async function detectSingleFace(){return document.body.dataset.centered === "yes" ? {} : null}
       export function checkFaceAlignment(){return {isCentered:true,message:"Centré"}}`,
   }));
+  let starts = 0;
   let calls = 0;
   let finish!: () => void;
   const pending = new Promise<void>(resolve => { finish = resolve; });
   await page.route("**/face-recognition/**", async route => {
     const path = new URL(route.request().url()).pathname;
     if (!path.includes("/api/")) return route.fallback();
+    if (path.endsWith("/challenge")) {
+      starts++;
+      expect(Object.keys(route.request().postDataJSON())).toEqual(["image"]);
+      expect(route.request().postDataJSON().image).toMatch(/^data:image\/jpeg;base64,/);
+      return route.fulfill({json:{challengeRequired:true, challengeToken:"signed-test-token", direction:"left"}});
+    }
     if (path.endsWith("/check-in")) {
       calls++;
-      expect(Object.keys(route.request().postDataJSON())).toEqual(["frames"]);
-      expect(route.request().postDataJSON().frames).toHaveLength(3);
+      expect(Object.keys(route.request().postDataJSON()).sort()).toEqual(["challengeToken", "frames"]);
+      expect(route.request().postDataJSON().challengeToken).toBe("signed-test-token");
+      expect(route.request().postDataJSON().frames).toHaveLength(12);
       await pending;
       return route.fulfill({json:{match:false, livenessRejected:true, message:"Image figée."}});
     }
-    return route.fulfill({json:{ attendances:[], pythonService:{online:true,passiveReady:true}}});
+    return route.fulfill({json:{ attendances:[], pythonService:{online:true,challengeReady:true}}});
   });
   await page.goto("/kiosk");
   const timer = page.getByRole("timer");
@@ -186,10 +194,13 @@ test("borne : recentrage, trois secondes puis caméra masquée jusqu'au résulta
   await center("no");
   await expect(timer).toHaveCount(0);
   expect(calls).toBe(0);
+  expect(starts).toBe(0);
   await center("yes");
   await expect(timer).toHaveText("3");
   await expect(timer).toHaveText("2");
   await expect(timer).toHaveText("1");
+  await expect(video).toBeVisible();
+  await expect(page.locator(".face-rotation-prompt")).toContainText("gauche");
   await expect(video).toBeVisible();
   await expect(page.locator(".face-verifying")).toBeVisible();
   await expect(video).toBeHidden();
@@ -200,4 +211,5 @@ test("borne : recentrage, trois secondes puis caméra masquée jusqu'au résulta
   await expect(video).toBeHidden();
   await expect(video).toBeVisible({timeout:10000});
   expect(calls).toBe(1);
+  expect(starts).toBe(1);
 });

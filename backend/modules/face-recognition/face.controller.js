@@ -23,18 +23,36 @@ export async function enrollFace(req, res, next) {
 }
 
 
+function validJpeg(frame) {
+  return typeof frame === "string" && frame.length <= 200_000 && frame.startsWith("data:image/jpeg;base64,");
+}
+
+function faceContext(req) {
+  return { organisationId: req.user.organisation_id, actor: req.user, sessionId: req.sessionID };
+}
+
+export async function startFaceChallenge(req, res, next) {
+  try {
+    const { image } = req.body || {};
+    if (!validJpeg(image)) {
+      return res.status(400).json({ message: "Une capture JPEG frontale est requise." });
+    }
+    return res.status(200).json(await FaceService.startChallenge(image, faceContext(req)));
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function checkInFace(req, res, next) {
   try {
-    const { frames } = req.body || {};
-    if (!Array.isArray(frames) || frames.length !== 3
-      || frames.some(frame => typeof frame !== "string" || frame.length > 200_000 || !frame.startsWith("data:image/jpeg;base64,"))) {
-      return res.status(400).json({ message: "Trois captures JPEG sont requises." });
+    const { frames, challengeToken } = req.body || {};
+    if (!Array.isArray(frames) || frames.length < 8 || frames.length > 12
+      || frames.some(frame => !validJpeg(frame)) || typeof challengeToken !== "string"
+      || !challengeToken || challengeToken.length > 2048) {
+      return res.status(400).json({ message: "Un challenge et 8 à 12 captures JPEG de rotation sont requis." });
     }
 
-    const result = await FaceService.checkIn(frames, {
-      organisationId: req.user.organisation_id,
-      actor: req.user,
-    });
+    const result = await FaceService.checkIn(challengeToken, frames, faceContext(req));
     return res.status(200).json(result);
   } catch (error) {
     next(error);
