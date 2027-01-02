@@ -143,7 +143,8 @@ test("le laboratoire garde la caméra et les commandes visibles en portrait et p
   }
 });
 
-test("borne : recentrage, trois secondes, challenge puis caméra masquée jusqu'au résultat", async ({ page }) => {
+for (const direction of ["left", "right"] as const) {
+test(`borne : recentrage, trois secondes, challenge ${direction} puis caméra masquée jusqu'au résultat`, async ({ page }) => {
   await prepare(page, { kiosk: true });
   await page.addInitScript(() => {
     navigator.mediaDevices.getUserMedia = async () => {
@@ -174,7 +175,7 @@ test("borne : recentrage, trois secondes, challenge puis caméra masquée jusqu'
       expect(Object.keys(route.request().postDataJSON())).toEqual(["imageDigest"]);
       committedDigest = route.request().postDataJSON().imageDigest;
       expect(committedDigest).toMatch(/^[a-f0-9]{64}$/);
-      return route.fulfill({json:{challengeRequired:true, challengeToken:"signed-test-token", direction:"left"}});
+      return route.fulfill({json:{challengeRequired:true, challengeToken:"signed-test-token", direction}});
     }
     if (path.endsWith("/check-in")) {
       calls++;
@@ -206,10 +207,21 @@ test("borne : recentrage, trois secondes, challenge puis caméra masquée jusqu'
   await expect(timer).toHaveText("2");
   await expect(timer).toHaveText("1");
   await expect(video).toBeVisible();
-  await expect(page.locator(".face-rotation-prompt")).toContainText("gauche");
+  await expect(page.locator(".face-rotation-prompt")).toContainText(direction === "left" ? "gauche" : "droite");
+  const cue = page.locator(`.face-turn-cue.${direction}`);
+  await expect(cue).toBeVisible();
+  await expect(cue.locator(".face-turn-demo")).toBeVisible();
+  await expect(cue.locator(".face-turn-arrow")).toHaveClass(new RegExp(`lucide-arrow-${direction}`));
+  const [cueBox, faceBox] = await Promise.all([cue.boundingBox(), page.locator(".face-reticle.turning").boundingBox()]);
+  expect(cueBox).not.toBeNull();
+  expect(faceBox).not.toBeNull();
+  if (direction === "left") expect(cueBox!.x + cueBox!.width).toBeLessThanOrEqual(faceBox!.x);
+  else expect(cueBox!.x).toBeGreaterThanOrEqual(faceBox!.x + faceBox!.width);
+  await expect(page.getByRole("progressbar", { name: "Progression de la capture de rotation" })).toBeVisible();
   await expect(video).toBeVisible();
   expect(calls).toBe(0);
   await expect(page.locator(".face-verifying")).toBeVisible();
+  await expect(cue).toHaveCount(0);
   await expect(video).toBeHidden();
   await expect.poll(() => calls).toBe(1);
   await center("no");
@@ -220,3 +232,4 @@ test("borne : recentrage, trois secondes, challenge puis caméra masquée jusqu'
   expect(calls).toBe(1);
   expect(starts).toBe(1);
 });
+}
