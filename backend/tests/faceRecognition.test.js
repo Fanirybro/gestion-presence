@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import express from "express";
 import pool from "../config/database.js";
@@ -20,6 +21,7 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
   let failDailySummary = false;
   let missingRoute = false;
   let livenessVerified = true;
+  let faceMatched = true;
   const challenges = new Set();
   let nextChallenge = 0;
   let presence, events, now, localDay;
@@ -32,6 +34,7 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     moveAfterInference = false;
     failDailySummary = false;
     livenessVerified = true;
+    faceMatched = true;
     localDay = 1;
     presence = null;
     events = [];
@@ -101,17 +104,17 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     aiCalls.push({ endpoint: new URL(url).pathname, payload: options?.body ? JSON.parse(options.body) : null });
     if (moveAfterInference) people[0].division_id = "5";
     if (missingRoute && String(url).includes("/challenge/")) return new Response(null, { status: 404 });
-    if (String(url).endsWith("/challenge/start")) {
+    if (String(url).endsWith("/challenge/start") || String(url).endsWith("/challenge/reserve")) {
       const challenge_id = "test_challenge_id_" + String(++nextChallenge).padStart(12, "0");
       challenges.add(challenge_id);
-      return Response.json({ match: true, challenge_required: true, challenge_id, direction: "left", user_id: "1", confidence: 0.9 });
+      return Response.json({ challenge_required: true, challenge_id, direction: "left", ...(String(url).endsWith("/start") ? { match: true, user_id: "1", confidence: 0.9 } : {}) });
     }
-    if (String(url).endsWith("/challenge/finish")) {
+    if (String(url).endsWith("/challenge/finish") || String(url).endsWith("/challenge/complete")) {
       const id = JSON.parse(options.body).challenge_id;
       const fresh = challenges.delete(id);
-      return Response.json({ match: fresh && livenessVerified, liveness_verified: fresh && livenessVerified, user_id: "1", confidence: 0.9 });
+      return Response.json({ match: fresh && livenessVerified && faceMatched, liveness_verified: fresh && livenessVerified, user_id: "1", confidence: 0.9 });
     }
-    if (String(url).endsWith("/health")) return Response.json({ status: "ok", liveness_model: "MediaPipeFaceLandmarker", challenge_ready: true });
+    if (String(url).endsWith("/health")) return Response.json({ status: "ok", liveness_model: "MediaPipeFaceLandmarker", challenge_ready: true, deferred_challenge_ready: true });
     return Response.json({ success: true, embedding: [0.1] });
   };
 
@@ -210,6 +213,57 @@ test("reconnaissance faciale : session, permissions et divisions", async t => {
     actor.permissions = { face_enroll: true };
     assert.equal((await request("/challenge", "POST", { image: frames[0] })).status, 403);
     assert.equal((await request("/check-in", "POST", { image: "image-de-test" })).status, 403);
+  });
+  const image = frames[0];
+  const imageDigest = createHash("sha256").update(image).digest("hex");
+  const reserve = async () => {
+    const response = await request("/challenge", "POST", { imageDigest });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  await t.test("challenge différé : seule l'empreinte est envoyée avant la rotation", async () => {
+    const { challengeToken, direction } = await reserve();
+    assert.equal(direction, "left");
+    assert.deepEqual(aiCalls, [{ endpoint: "/challenge/reserve", payload: { image_digest: imageDigest } }]);
+    assert.deepEqual(writes, []);
+    const response = await request("/check-in", "POST", { image, frames, challengeToken });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).type, "ARRIVAL");
+    assert.equal(aiCalls[1].endpoint, "/challenge/complete");
+    assert.equal(aiCalls[1].payload.image, image);
+    assert.deepEqual(aiCalls[1].payload.frames, frames);
+    assert.deepEqual(aiCalls[1].payload.known_faces.map(f => f.user_id), ["1"]);
+    assert.ok(!("direction" in aiCalls[1].payload));
+    const replay = await request("/check-in", "POST", { image, frames, challengeToken });
+    assert.equal((await replay.json()).livenessRejected, true);
+    assert.equal(events.length, 1);
+  });
+  await t.test("challenge différé : refuse la capture remplacée, l'autre session et les deux échecs", async () => {
+    assert.equal((await request("/challenge", "POST", { imageDigest: "invalid" })).status, 400);
+    assert.equal((await request("/challenge", "POST", { imageDigest, image })).status, 400);
+    const { challengeToken } = await reserve();
+    assert.equal((await request("/check-in", "POST", { frames, challengeToken })).status, 400);
+    assert.equal((await request("/check-in", "POST", { image: "data:image/jpeg;base64,BB==", frames, challengeToken })).status, 400);
+    assert.equal((await request("/check-in", "POST", { image, frames, challengeToken }, "11")).status, 400);
+    assert.equal(aiCalls.length, 1);
+    livenessVerified = false;
+    const nonlive = await request("/check-in", "POST", { image, frames, challengeToken });
+    assert.equal((await nonlive.json()).livenessRejected, true);
+    livenessVerified = true;
+    faceMatched = false;
+    const second = await reserve();
+    const unknown = await (await request("/check-in", "POST", { image, frames, challengeToken: second.challengeToken })).json();
+    assert.equal(unknown.match, false);
+    assert.equal(unknown.livenessRejected, false);
+    assert.deepEqual(writes, []);
+  });
+  await t.test("challenge différé : applique le périmètre et revérifie le profil après l'inférence", async () => {
+    const { challengeToken } = await reserve();
+    moveAfterInference = true;
+    const response = await request("/check-in", "POST", { image, frames, challengeToken });
+    assert.equal(response.status, 403);
+    assert.deepEqual(writes, ["BEGIN", "ROLLBACK"]);
+    assert.equal(events.length, 0);
   });
   await t.test("refuse un serveur Python sans MediaPipe", async () => {
     missingRoute = true;

@@ -33,7 +33,13 @@ function faceContext(req) {
 
 export async function startFaceChallenge(req, res, next) {
   try {
-    const { image } = req.body || {};
+    const { image, imageDigest } = req.body || {};
+    if (imageDigest !== undefined) {
+      if (image !== undefined || typeof imageDigest !== "string" || !/^[a-f0-9]{64}$/.test(imageDigest)) {
+        return res.status(400).json({ message: "Empreinte de capture frontale invalide." });
+      }
+      return res.status(200).json(await FaceService.reserveChallenge(imageDigest, faceContext(req)));
+    }
     if (!validJpeg(image)) {
       return res.status(400).json({ message: "Une capture JPEG frontale est requise." });
     }
@@ -45,14 +51,15 @@ export async function startFaceChallenge(req, res, next) {
 
 export async function checkInFace(req, res, next) {
   try {
-    const { frames, challengeToken } = req.body || {};
+    const { frames, challengeToken, image } = req.body || {};
     if (!Array.isArray(frames) || frames.length < 8 || frames.length > 12
       || frames.some(frame => !validJpeg(frame)) || typeof challengeToken !== "string"
-      || !challengeToken || challengeToken.length > 2048) {
+      || !challengeToken || challengeToken.length > 2048
+      || (image !== undefined && !validJpeg(image))) {
       return res.status(400).json({ message: "Un challenge et 8 à 12 captures JPEG de rotation sont requis." });
     }
 
-    const result = await FaceService.checkIn(challengeToken, frames, faceContext(req));
+    const result = await FaceService.checkIn(challengeToken, frames, faceContext(req), image);
     return res.status(200).json(result);
   } catch (error) {
     next(error);

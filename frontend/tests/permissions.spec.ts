@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 async function prepare(page: Page, permissions: Record<string, boolean>, divisions = ["4"], role = "ADMIN") {
@@ -161,6 +162,7 @@ test("borne : recentrage, trois secondes, challenge puis caméra masquée jusqu'
       export function checkFaceAlignment(){return {isCentered:true,message:"Centré"}}`,
   }));
   let starts = 0;
+  let committedDigest = "";
   let calls = 0;
   let finish!: () => void;
   const pending = new Promise<void>(resolve => { finish = resolve; });
@@ -169,19 +171,23 @@ test("borne : recentrage, trois secondes, challenge puis caméra masquée jusqu'
     if (!path.includes("/api/")) return route.fallback();
     if (path.endsWith("/challenge")) {
       starts++;
-      expect(Object.keys(route.request().postDataJSON())).toEqual(["image"]);
-      expect(route.request().postDataJSON().image).toMatch(/^data:image\/jpeg;base64,/);
+      expect(Object.keys(route.request().postDataJSON())).toEqual(["imageDigest"]);
+      committedDigest = route.request().postDataJSON().imageDigest;
+      expect(committedDigest).toMatch(/^[a-f0-9]{64}$/);
       return route.fulfill({json:{challengeRequired:true, challengeToken:"signed-test-token", direction:"left"}});
     }
     if (path.endsWith("/check-in")) {
       calls++;
-      expect(Object.keys(route.request().postDataJSON()).sort()).toEqual(["challengeToken", "frames"]);
+      expect(Object.keys(route.request().postDataJSON()).sort()).toEqual(["challengeToken", "frames", "image"]);
       expect(route.request().postDataJSON().challengeToken).toBe("signed-test-token");
       expect(route.request().postDataJSON().frames).toHaveLength(12);
+      const { image } = route.request().postDataJSON();
+      expect(image).toMatch(/^data:image\/jpeg;base64,/);
+      expect(createHash("sha256").update(image).digest("hex")).toBe(committedDigest);
       await pending;
       return route.fulfill({json:{match:false, livenessRejected:true, message:"Image figée."}});
     }
-    return route.fulfill({json:{ attendances:[], pythonService:{online:true,challengeReady:true}}});
+    return route.fulfill({json:{ attendances:[], pythonService:{online:true,challengeReady:true,deferredChallengeReady:true}}});
   });
   await page.goto("/kiosk");
   const timer = page.getByRole("timer");
@@ -202,6 +208,7 @@ test("borne : recentrage, trois secondes, challenge puis caméra masquée jusqu'
   await expect(video).toBeVisible();
   await expect(page.locator(".face-rotation-prompt")).toContainText("gauche");
   await expect(video).toBeVisible();
+  expect(calls).toBe(0);
   await expect(page.locator(".face-verifying")).toBeVisible();
   await expect(video).toBeHidden();
   await expect.poll(() => calls).toBe(1);
