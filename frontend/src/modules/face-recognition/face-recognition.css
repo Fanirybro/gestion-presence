@@ -843,18 +843,69 @@
   border: 3px solid #67e8f9;
   box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.28);
 }
-.face-camera-prompt-label.face-rotation-prompt {
-  background: #086b78;
-  border: 2px solid #a5f3fc;
-  border-radius: 12px;
-  padding: 12px 16px;
-  font-size: clamp(15px, 2.4vw, 22px);
+/* Direction cue stays beside the face, not over it. */
+.face-turn-cue {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: min(19%, 108px);
+  padding: clamp(4px, 1.2%, 10px);
+  box-sizing: border-box;
+  border: 1px solid #a5f3fc;
+  border-radius: 16px;
+  background: rgba(8, 45, 55, .92);
+  color: #e0fbff;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .28);
+  transform: translateY(-50%);
+  pointer-events: none;
 }
-.face-rotation-prompt svg { flex: 0 0 auto; }
+.face-turn-cue.left { left: 3%; }
+.face-turn-cue.right { right: 3%; }
+.face-turn-demo { width: 100%; height: auto; max-width: 80px; }
+.face-turn-arrow { width: 100%; height: auto; max-width: 70px; color: #67e8f9; }
+.face-turn-front { opacity: 0; }
+.face-turn-profile { opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .face-turn-front { animation: headTurnFront .6s ease-in-out both; }
+  .face-turn-profile { animation: headTurnProfile .6s ease-in-out both; }
+  .face-turn-cue.left .face-turn-arrow { animation: headTurnArrowLeft .9s ease-in-out infinite; }
+  .face-turn-cue.right .face-turn-arrow { animation: headTurnArrowRight .9s ease-in-out infinite; }
+}
+@keyframes headTurnFront {
+  0%, 25% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes headTurnProfile {
+  0%, 25% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes headTurnArrowLeft {
+  0%, 100% { transform: translateX(3px); }
+  50% { transform: translateX(-4px); }
+}
+@keyframes headTurnArrowRight {
+  0%, 100% { transform: translateX(-3px); }
+  50% { transform: translateX(4px); }
+}
+.face-camera-prompt-label.face-rotation-prompt {
+  background: rgba(8, 45, 55, .94);
+  color: #e0fbff;
+  border: 1px solid #67e8f9;
+  padding: 6px 12px;
+  font-size: clamp(12px, 1.5vw, 15px);
+  font-weight: 600;
+}
+.face-reticle.turning {
+  width: min(220px, 48%);
+  height: min(270px, 66%);
+}
 
 .face-rotation-progress {
   width: min(220px, 60%);
-  height: 6px;
+  height: 8px;
   border-radius: 999px;
   background: #164e63;
   overflow: hidden;
