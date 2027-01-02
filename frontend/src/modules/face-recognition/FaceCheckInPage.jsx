@@ -209,8 +209,10 @@ export default function FaceCheckInPage() {
       // The frontal capture is the ONLY image sent for SFace identification.
       const frontalImage = capture();
       playBeep(700);
-      setCaptureStep({ phase: "identify" });
-      let res = await faceApi.startChallenge(frontalImage);
+      // Send only a commitment to the image, not the biometric data.
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(frontalImage));
+      const imageDigest = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      let res = await faceApi.startChallenge(imageDigest);
       if (!cameraStillActive() || document.hidden) return;
 
       if (res.challengeRequired) {
@@ -229,7 +231,7 @@ export default function FaceCheckInPage() {
           setCaptureStep({ phase: "rotate", direction, progress: i / 11 });
         }
         setCaptureStep({ phase: "verify" });
-        res = await faceApi.checkIn(challengeToken, frames);
+        res = await faceApi.checkIn(challengeToken, frontalImage, frames);
       }
       if (!cameraStillActive() || document.hidden) return;
 
@@ -370,12 +372,10 @@ export default function FaceCheckInPage() {
   }`;
 
   const verifying = captureStep?.phase === "verify";
-  const identifying = captureStep?.phase === "identify";
   const rotating = captureStep?.phase === "rotate";
   const turnLeft = captureStep?.direction === "left";
   const hidePreview = verifying || cameraModal !== null;
-  const cameraStatus = verifying ? "Vérification du mouvement…"
-    : identifying ? "Identification du visage…"
+  const cameraStatus = verifying ? "Identification et vérification du mouvement…"
     : rotating ? `Tournez légèrement la tête à ${turnLeft ? "gauche" : "droite"} et maintenez`
     : countdown !== null ? "Gardez le visage centré"
     : captureStep?.phase === "prepare" ? "Regardez de face"
@@ -393,17 +393,17 @@ export default function FaceCheckInPage() {
           <>
             <div
               className={`face-status-pill ${
-                healthStatus?.pythonService?.challengeReady ? "online" : "offline"
+                healthStatus?.pythonService?.deferredChallengeReady ? "online" : "offline"
               }`}
               title={
                 healthStatus?.pythonService?.online
-                  ? healthStatus.pythonService.challengeReady ? "MediaPipe Face Landmarker" : "Serveur biométrique à mettre à jour"
+                  ? healthStatus.pythonService.deferredChallengeReady ? "MediaPipe Face Landmarker" : "Serveur biométrique à mettre à jour"
                   : "Service injoignable"
               }
             >
               <span className="dot" />
               <span>
-                {healthStatus?.pythonService?.challengeReady ? "Service actif" : healthStatus?.pythonService?.online ? "Mise à jour requise" : "Hors ligne"}
+                {healthStatus?.pythonService?.deferredChallengeReady ? "Service actif" : healthStatus?.pythonService?.online ? "Mise à jour requise" : "Hors ligne"}
               </span>
             </div>
 
@@ -458,7 +458,7 @@ export default function FaceCheckInPage() {
                   <div className="face-verifying" role="status">
                     <LoaderCircle size={42} aria-hidden="true" />
                     <strong>Vérification en cours…</strong>
-                    <span>Veuillez patienter</span>
+                    <span>Identification du visage et contrôle de vivacité</span>
                   </div>
                 )}
 

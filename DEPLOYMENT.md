@@ -91,21 +91,26 @@ si nécessaire, avant que le service accepte les requêtes. Le fichier
 `python-service/.python-version` fixe la branche Python 3.12 pour éviter
 les incompatibilités de roues binaires sur le runtime natif.
 La réponse de `/health` doit contenir `liveness_model: MediaPipeFaceLandmarker`
-et `challenge_ready: true`. Sur Render, lancer **un seul processus et une seule
+et `deferred_challenge_ready: true`. Sur Render, lancer **un seul processus et une seule
 instance** du microservice : les challenges expirent au bout de 25 secondes et
 sont conservés en mémoire, sans nouvelle table SQL.
 
 Configurer `PYTHON_SERVICE_URL` sur l’API de prévisualisation et vérifier que
-`VITE_API_URL` ne pointe pas vers l’ancienne API. Les deux endpoints Python
-`/challenge/start` et `/challenge/finish` sont appelés par Express, et ce dernier
+`VITE_API_URL` ne pointe pas vers l’ancienne API. Les endpoints Python
+`/challenge/reserve` et `/challenge/complete` sont appelés par Express, et ce dernier
 signe le jeton de challenge avec le `SESSION_SECRET` existant et le lie à la
 session de borne. Un redémarrage de Python invalide les challenges en cours.
 L’enregistrement du pointage reste transactionnel et soumis aux permissions,
 créneaux et versions des profils.
 
-Parcours : après trois secondes de cadrage, identification de l’image frontale
-avec YuNet/SFace, consigne aléatoire gauche/droite, puis douze captures sur
-environ 2,75 secondes pour MediaPipe. L’utilisateur maintient légèrement la
+Parcours : après trois secondes de cadrage, la photo frontale reste dans la
+mémoire du navigateur. Seule son empreinte SHA-256 est envoyée au serveur pour
+réserver la consigne aléatoire gauche/droite. Après douze captures sur environ
+2,75 secondes, la photo frontale et la séquence sont envoyées ensemble. Python
+vérifie l’empreinte, puis lance YuNet/SFace et MediaPipe dans deux tâches
+parallèles à nombre de threads limité ; les deux contrôles doivent réussir.
+Les anciennes routes `/challenge/start` et `/challenge/finish` restent
+compatibles pendant le déploiement. L’utilisateur maintient légèrement la
 rotation jusqu’à la fin. L’angle initial doit être proche de zéro et la
 rotation relative doit atteindre environ 22 degrés sur deux images distinctes.
 Aucune nouvelle comparaison SFace n’est effectuée lors du mouvement.

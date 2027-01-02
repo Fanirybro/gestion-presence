@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import pool from "../../config/database.js";
 import { applyDivisionFilter, assertOperationalScope, assertPersonnelDivisionAccess } from "../../utils/divisionAccess.js";
 import { hasEffectivePermission, loadAccount } from "../../utils/account.js";
@@ -108,6 +108,29 @@ async function callActivePython(endpoint, payload) {
   return data;
 }
 
+async function loadKnownProfiles(organisationId, actor) {
+    const params = [organisationId];
+    const scope = applyDivisionFilter(actor, params);
+    const { rows } = await pool.query(`
+      SELECT fp.id, fp.personnel_id, fp.face_embedding, fp.updated_at::text AS version
+      FROM face_profiles fp JOIN personnel p ON p.id = fp.personnel_id
+      WHERE p.actif = true AND p.organisation_id = $1${scope}`, params);
+
+    return rows;
+}
+
+function knownFaces(rows) {
+  return rows.map(r => ({
+    user_id: r.personnel_id,
+    embedding: typeof r.face_embedding === "string" ? JSON.parse(r.face_embedding) : r.face_embedding,
+  }));
+}
+
+function validChallenge(result) {
+  return result.challenge_required === true && ["left", "right"].includes(result.direction)
+    && typeof result.challenge_id === "string" && /^[A-Za-z0-9_-]{20,128}$/.test(result.challenge_id);
+}
+
 export class FaceService {
   static async checkPythonHealth() {
     const baseUrl = getPythonServiceUrl();
@@ -118,7 +141,7 @@ export class FaceService {
       });
       if (!response.ok) return { online: false, status: response.status, url: baseUrl };
       const data = await response.json();
-      return { online: true, ...data, passiveReady: data.passive_model === "MiniFASNetV1SE", challengeReady: data.liveness_model === ACTIVE_ENGINE && data.challenge_ready === true };
+      return { online: true, ...data, passiveReady: data.passive_model === "MiniFASNetV1SE", challengeReady: data.liveness_model === ACTIVE_ENGINE && data.challenge_ready === true, deferredChallengeReady: data.liveness_model === ACTIVE_ENGINE && data.deferred_challenge_ready === true };
     } catch (error) {
       console.warn(`Health check échoué vers ${baseUrl}:`, error.message);
       return { online: false, error: error.message, url: baseUrl };
@@ -199,12 +222,7 @@ export class FaceService {
   static async startChallenge(image, context) {
     const { organisationId, actor } = context;
     assertOperationalScope(actor);
-    const params = [organisationId];
-    const scope = applyDivisionFilter(actor, params);
-    const { rows: knownRows } = await pool.query(`
-      SELECT fp.id, fp.personnel_id, fp.face_embedding, fp.updated_at::text AS version
-      FROM face_profiles fp JOIN personnel p ON p.id = fp.personnel_id
-      WHERE p.actif = true AND p.organisation_id = $1${scope}`, params);
+    const knownRows = await loadKnownProfiles(organisationId, actor);
 
     if (knownRows.length === 0) {
       return {
@@ -214,10 +232,7 @@ export class FaceService {
       };
     }
 
-    const known_faces = knownRows.map((r) => ({
-      user_id: r.personnel_id,
-      embedding: typeof r.face_embedding === "string" ? JSON.parse(r.face_embedding) : r.face_embedding,
-    }));
+    const known_faces = knownFaces(knownRows);
 
     // Identify the frontal capture once, before the random direction is revealed.
     const result = await callActivePython("start", { image, known_faces, threshold: 0.55 });
@@ -245,24 +260,58 @@ export class FaceService {
     return { challengeRequired: true, challengeToken, direction: result.direction };
   }
 
+  // Lightweight reservation: the capture is committed before direction is revealed.
+  static async reserveChallenge(imageDigest, context) {
+    assertOperationalScope(context.actor);
+    const result = await callActivePython("reserve", { image_digest: imageDigest });
+    if (!validChallenge(result)) fail(503, "Challenge biométrique indisponible.");
+    const challengeToken = sealChallenge({
+      protocol: "deferred",
+      challenge_id: result.challenge_id,
+      image_digest: imageDigest,
+      expires: Date.now() + 25_000,
+    }, context);
+    return { challengeRequired: true, challengeToken, direction: result.direction };
+  }
+
   // The Python challenge is single-use; no database table or API instance state.
-  static async checkIn(challengeToken, frames, context) {
+  static async checkIn(challengeToken, frames, context, image) {
     const { organisationId, actor } = context;
     assertOperationalScope(actor);
     const signed = openChallenge(challengeToken, context);
-    const verifyResult = await callActivePython("finish", { challenge_id: signed.challenge_id, frames });
+    let verifyResult;
+    let matchedProfile;
+    if (signed.protocol === "deferred") {
+      if (!image || createHash("sha256").update(image, "utf8").digest("hex") !== signed.image_digest) {
+        fail(400, "La capture frontale a changé ou est absente. Recommencez le pointage.");
+      }
+      const knownRows = await loadKnownProfiles(organisationId, actor);
+      if (!knownRows.length) return { match: false, message: "Aucun profil facial n'est encore enregistré.", confidence: 0 };
+      verifyResult = await callActivePython("complete", {
+        challenge_id: signed.challenge_id, image, frames, known_faces: knownFaces(knownRows), threshold: 0.55,
+      });
+      matchedProfile = knownRows.find(row => String(row.personnel_id) === String(verifyResult.user_id));
+      if (matchedProfile) matchedProfile = { ...matchedProfile, personnel_id: String(matchedProfile.personnel_id) };
+    } else {
+      // Compatible with a previously loaded kiosk during the deployment.
+      if (image !== undefined) fail(400, "Challenge facial incohérent. Recommencez.");
+      verifyResult = await callActivePython("finish", { challenge_id: signed.challenge_id, frames });
+      if (String(verifyResult.user_id) === signed.personnel_id) {
+        matchedProfile = { id: signed.profile_id, personnel_id: signed.personnel_id, version: signed.version };
+      }
+    }
     if (verifyResult.liveness_verified !== true || verifyResult.match !== true) {
       return {
         match: false,
         livenessRejected: verifyResult.liveness_verified !== true,
         confidence: verifyResult.confidence || 0,
-        message: verifyResult.message || "Mouvement non validé. Recommencez.",
+        message: verifyResult.message || (verifyResult.liveness_verified === true
+          ? "Visage non reconnu ou confiance insuffisante." : "Mouvement non validé. Recommencez."),
       };
     }
-    if (String(verifyResult.user_id) !== signed.personnel_id) {
+    if (!matchedProfile) {
       return { match: false, message: "Challenge facial incohérent. Recommencez.", confidence: 0 };
     }
-    const matchedProfile = { id: signed.profile_id, personnel_id: signed.personnel_id, version: signed.version };
 
     return faceTransaction(organisationId, actor, "kiosk", async (client, current) => {
       const id = matchedProfile.personnel_id;
